@@ -50,8 +50,50 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - run: npm ci
+      # Firma con tu certificado "Developer ID Application" y notariza con
+      # Apple, para que macOS no la bloquee. Si faltan los secretos, se
+      # compila igual con firma local (y macOS pedirá `xattr -cr`).
+      - name: Preparar firma de Apple
+        shell: bash
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          if [ -z "$CERT" ] || [ -z "$IDENTITY" ]; then
+            echo "::warning::Sin certificado de Apple en los secretos: la app saldrá sin firmar."
+            exit 0
+          fi
+          {
+            echo "APPLE_CERTIFICATE=$CERT"
+            echo "APPLE_CERTIFICATE_PASSWORD=$CERT_PASSWORD"
+            echo "APPLE_SIGNING_IDENTITY=$IDENTITY"
+          } >> "$GITHUB_ENV"
+          if [ -n "$API_KEY_P8" ] && [ -n "$API_KEY" ] && [ -n "$API_ISSUER" ]; then
+            printf '%s' "$API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+            {
+              echo "APPLE_API_ISSUER=$API_ISSUER"
+              echo "APPLE_API_KEY=$API_KEY"
+              echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::Sin llave de App Store Connect: la app saldrá firmada pero sin notarizar."
+          fi
       - name: Compilar app universal (Apple Silicon + Intel)
-        run: npx tauri build --target universal-apple-darwin --bundles dmg
+        run: npx tauri build --target universal-apple-darwin --bundles app,dmg
+      - name: Verificar firma
+        if: env.APPLE_SIGNING_IDENTITY != ''
+        run: |
+          APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/Terminal Morph.app"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          spctl --assess --type execute --verbose=4 "$APP" || echo "::warning::Gatekeeper aún no la acepta (¿falta notarizar?)"
+      - name: Borrar llave temporal
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
       - uses: actions/upload-artifact@v4
         with:
           name: Terminal-Morph-macOS

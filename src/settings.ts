@@ -11,6 +11,7 @@ export interface Settings {
   cursorBlink: boolean;
   optionAsMeta: boolean;
   scrollback: number;
+  highlightInput: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -22,6 +23,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cursorBlink: true,
   optionAsMeta: true,
   scrollback: 10000,
+  highlightInput: true,
 };
 
 export const FONT_SIZE = { min: 9, max: 32 } as const;
@@ -41,6 +43,7 @@ export function sanitize(raw: unknown): Settings {
   if (r.cursorStyle === "block" || r.cursorStyle === "bar" || r.cursorStyle === "underline") s.cursorStyle = r.cursorStyle;
   if (typeof r.cursorBlink === "boolean") s.cursorBlink = r.cursorBlink;
   if (typeof r.optionAsMeta === "boolean") s.optionAsMeta = r.optionAsMeta;
+  if (typeof r.highlightInput === "boolean") s.highlightInput = r.highlightInput;
   if (typeof r.scrollback === "number" && Number.isFinite(r.scrollback)) s.scrollback = clamp(Math.round(r.scrollback), 1000, 100000);
   return s;
 }

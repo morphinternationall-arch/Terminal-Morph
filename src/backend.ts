@@ -7,7 +7,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 export interface PtyBackend {
-  spawn(cols: number, rows: number, onData: (data: Uint8Array | string) => void, cwd?: string): Promise<number>;
+  spawn(cols: number, rows: number, onData: (data: Uint8Array | string) => void, opts?: { cwd?: string; highlight?: boolean }): Promise<number>;
   write(id: number, data: string): void;
   resize(id: number, cols: number, rows: number): void;
   kill(id: number): void;
@@ -17,10 +17,10 @@ export interface PtyBackend {
 export const isTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 class TauriBackend implements PtyBackend {
-  async spawn(cols: number, rows: number, onData: (d: Uint8Array | string) => void, cwd?: string) {
+  async spawn(cols: number, rows: number, onData: (d: Uint8Array | string) => void, opts: { cwd?: string; highlight?: boolean } = {}) {
     const ch = new Channel<ArrayBuffer | number[]>();
     ch.onmessage = (msg) => onData(msg instanceof ArrayBuffer ? new Uint8Array(msg) : Uint8Array.from(msg));
-    return invoke<number>("pty_spawn", { onData: ch, cols, rows, cwd: cwd ?? null });
+    return invoke<number>("pty_spawn", { onData: ch, cols, rows, cwd: opts.cwd ?? null, highlight: opts.highlight ?? true });
   }
   write(id: number, data: string) {
     void invoke("pty_write", { id, data }).catch(() => {});
@@ -64,7 +64,7 @@ class DemoBackend implements PtyBackend {
         }
       } else if (ch >= " ") {
         s.line += ch;
-        s.out(ch);
+        s.out(`\x1b[35m${ch}\x1b[0m`);
       }
     }
   }

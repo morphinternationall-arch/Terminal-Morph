@@ -23,9 +23,11 @@ export class Pane {
   private resizeObs = new ResizeObserver(() => this.scheduleFit());
   private fitQueued = false;
   private disposed = false;
+  private highlight: boolean;
 
   constructor(settings: Settings, private events: PaneEvents) {
     this.el.className = "pane";
+    this.highlight = settings.highlightInput;
     this.term = new Terminal({
       allowProposedApi: true,
       macOptionIsMeta: settings.optionAsMeta,
@@ -67,7 +69,7 @@ export class Pane {
     this.resizeObs.observe(this.el);
     this.fit();
     try {
-      this.ptyId = await backend.spawn(this.term.cols, this.term.rows, (d) => this.term.write(d), cwd);
+      this.ptyId = await backend.spawn(this.term.cols, this.term.rows, (d) => this.term.write(d), { cwd, highlight: this.highlight });
       if (this.disposed) backend.kill(this.ptyId);
     } catch (e) {
       this.term.write(`\x1b[31mNo se pudo iniciar el shell: ${String(e)}\x1b[0m\r\n`);

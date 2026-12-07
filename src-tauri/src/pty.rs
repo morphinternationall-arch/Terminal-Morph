@@ -4,14 +4,16 @@
 //! `Channel`, que es más rápido que los eventos JSON cuando un comando
 //! imprime miles de líneas.
 
-use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{native_pty_system, Child, MasterPty, PtySize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::shell_integration;
 
 struct Session {
     master: Box<dyn MasterPty + Send>,
@@ -55,19 +57,14 @@ pub fn pty_spawn(
     cols: u16,
     rows: u16,
     cwd: Option<String>,
+    highlight: Option<bool>,
 ) -> Result<u32, String> {
     let pair = native_pty_system()
         .openpty(PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 })
         .map_err(|e| format!("no se pudo abrir el PTY: {e}"))?;
 
-    // Shell de login (-l): las apps abiertas desde Finder no heredan el PATH
-    // de la terminal, así que el shell lo carga desde ~/.zprofile y compañía.
-    let mut cmd = CommandBuilder::new(default_shell());
-    if cfg!(windows) {
-        cmd.arg("-NoLogo");
-    } else {
-        cmd.arg("-l");
-    }
+    let data_dir = app.path().app_data_dir().ok();
+    let mut cmd = shell_integration::build_command(&default_shell(), highlight.unwrap_or(true), data_dir);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "TerminalMorph");

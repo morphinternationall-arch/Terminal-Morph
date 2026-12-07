@@ -1,4 +1,5 @@
 mod pty;
+mod shell_integration;
 
 pub fn run() {
     tauri::Builder::default()

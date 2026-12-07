@@ -58,6 +58,7 @@ export class SettingsPanel {
         </section>
         <section class="checks">
           <label class="check"><input name="blink" type="checkbox" ${s.cursorBlink ? "checked" : ""}> Cursor parpadeante</label>
+          <label class="check"><input name="hl" type="checkbox" ${s.highlightInput ? "checked" : ""}> Resaltar en otro color lo que escribes (aplica a paneles nuevos)</label>
           <label class="check"><input name="meta" type="checkbox" ${s.optionAsMeta ? "checked" : ""}> Usar Option como Meta (para atajos de shell como Option+B)</label>
         </section>
         <p class="hint">Atajos: ⌘T nueva pestaña · ⌘D dividir a la derecha · ⌘⇧D dividir abajo · ⌘W cerrar panel · ⌘⌥ flechas para moverte entre paneles · ⌘+ y ⌘− tamaño de letra</p>
@@ -86,6 +87,7 @@ export class SettingsPanel {
     q<HTMLSelectElement>("cursor").addEventListener("change", (e) => this.store.update({ cursorStyle: (e.target as HTMLSelectElement).value as CursorStyle }));
     q<HTMLInputElement>("scrollback").addEventListener("change", (e) => this.store.update({ scrollback: Number((e.target as HTMLInputElement).value) }));
     q<HTMLInputElement>("blink").addEventListener("change", (e) => this.store.update({ cursorBlink: (e.target as HTMLInputElement).checked }));
+    q<HTMLInputElement>("hl").addEventListener("change", (e) => this.store.update({ highlightInput: (e.target as HTMLInputElement).checked }));
     q<HTMLInputElement>("meta").addEventListener("change", (e) => this.store.update({ optionAsMeta: (e.target as HTMLInputElement).checked }));
   }
 }
