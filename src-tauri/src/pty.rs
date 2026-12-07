@@ -1,0 +1,131 @@
+//! Pseudo-terminales (PTY): cada panel de la interfaz es un shell real.
+//!
+//! La salida del shell se manda al frontend como bytes crudos por un
+//! `Channel`, que es más rápido que los eventos JSON cuando un comando
+//! imprime miles de líneas.
+
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, Emitter, State};
+
+struct Session {
+    master: Box<dyn MasterPty + Send>,
+    writer: Box<dyn Write + Send>,
+    child: Box<dyn Child + Send + Sync>,
+}
+
+#[derive(Default)]
+pub struct PtyState {
+    next_id: AtomicU32,
+    sessions: Arc<Mutex<HashMap<u32, Session>>>,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct ExitPayload {
+    id: u32,
+}
+
+/// Shell del usuario ($SHELL) o zsh, que es el predeterminado en macOS.
+#[tauri::command]
+pub fn default_shell() -> String {
+    std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+#[tauri::command]
+pub fn pty_spawn(
+    app: AppHandle,
+    state: State<'_, PtyState>,
+    on_data: Channel<InvokeResponseBody>,
+    cols: u16,
+    rows: u16,
+    cwd: Option<String>,
+) -> Result<u32, String> {
+    let pair = native_pty_system()
+        .openpty(PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 })
+        .map_err(|e| format!("no se pudo abrir el PTY: {e}"))?;
+
+    // Shell de login (-l): las apps abiertas desde Finder no heredan el PATH
+    // de la terminal, así que el shell lo carga desde ~/.zprofile y compañía.
+    let mut cmd = CommandBuilder::new(default_shell());
+    cmd.arg("-l");
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
+    cmd.env("TERM_PROGRAM", "TerminalMorph");
+    cmd.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
+    if std::env::var_os("LANG").is_none() {
+        cmd.env("LANG", "es_MX.UTF-8");
+    }
+    let dir = cwd.map(PathBuf::from).filter(|p| p.is_dir()).or_else(home_dir);
+    if let Some(dir) = dir {
+        cmd.cwd(dir);
+    }
+
+    let child = pair.slave.spawn_command(cmd).map_err(|e| format!("no se pudo iniciar el shell: {e}"))?;
+    drop(pair.slave);
+
+    let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+
+    let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+    state.sessions.lock().unwrap().insert(id, Session { master: pair.master, writer, child });
+
+    let sessions = state.sessions.clone();
+    std::thread::Builder::new()
+        .name(format!("pty-{id}"))
+        .spawn(move || {
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if on_data.send(InvokeResponseBody::Raw(buf[..n].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Some(mut s) = sessions.lock().unwrap().remove(&id) {
+                let _ = s.child.wait();
+            }
+            let _ = app.emit("pty-exit", ExitPayload { id });
+        })
+        .map_err(|e| e.to_string())?;
+
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn pty_write(state: State<'_, PtyState>, id: u32, data: String) -> Result<(), String> {
+    let mut sessions = state.sessions.lock().unwrap();
+    let s = sessions.get_mut(&id).ok_or("sesión inexistente")?;
+    s.writer.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
+    s.writer.flush().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn pty_resize(state: State<'_, PtyState>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+    let sessions = state.sessions.lock().unwrap();
+    let s = sessions.get(&id).ok_or("sesión inexistente")?;
+    s.master
+        .resize(PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 })
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn pty_kill(state: State<'_, PtyState>, id: u32) -> Result<(), String> {
+    // Solo matamos el proceso: el hilo lector ve el fin de la salida,
+    // limpia la sesión y avisa al frontend con `pty-exit`.
+    if let Some(s) = state.sessions.lock().unwrap().get_mut(&id) {
+        let _ = s.child.kill();
+    }
+    Ok(())
+}
