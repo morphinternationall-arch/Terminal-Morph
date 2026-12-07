@@ -29,7 +29,7 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 
 ### Opción A: descargar la app compilada
 
-1. En GitHub, abre la pestaña **Actions**, entra a la última ejecución verde de **CI** y descarga **Terminal-Morph-macOS** (viene en un .zip con el .dmg).
+1. En GitHub, abre la pestaña **Actions**, entra a la última ejecución verde de **CI** y descarga **Terminal-Morph-macOS** (viene en un .zip con el .dmg). En Windows descarga **Terminal-Morph-Windows** y ejecuta el instalador.
 2. Abre el .dmg y arrastra **Terminal Morph** a Aplicaciones.
 3. La app no está firmada con un certificado de Apple, así que la primera vez macOS la bloquea. En la Terminal de siempre ejecuta:
 
@@ -48,6 +48,23 @@ npm install
 npm run tauri dev      # abre la app en modo desarrollo
 npm run tauri build    # genera el .app y el .dmg en src-tauri/target/release/bundle
 ```
+
+## Compilar en tus propias computadoras (runners propios)
+
+El flujo de CI compila el .dmg en tu Mac y el instalador .exe en tu PC con Windows, así no gastas minutos de GitHub Actions. Cada máquina se registra una sola vez:
+
+1. En GitHub abre **Settings › Actions › Runners › New self-hosted runner** de este repositorio.
+2. Elige **macOS** (o **Windows**) y copia los comandos que aparecen, en la Terminal de la Mac o en PowerShell en Windows. Acepta las etiquetas por defecto: el flujo busca `self-hosted` + `macOS` o `self-hosted` + `Windows`.
+3. Para que arranque solo al encender la computadora:
+   - Mac: `./svc.sh install && ./svc.sh start` dentro de la carpeta del runner.
+   - Windows: al configurar, responde **Y** a "run as service".
+
+Qué necesita cada máquina antes de la primera compilación:
+
+- **Mac**: herramientas de Xcode (`xcode-select --install`). Node y Rust se instalan solos en la primera corrida.
+- **Windows**: [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) con "Desarrollo para el escritorio con C++". Node, Rust y WebView2 (ya viene en Windows 10 y 11) se resuelven solos.
+
+Si una de las dos está apagada, su trabajo espera en cola hasta que se encienda. Para una corrida puntual en las máquinas de GitHub (que sí gasta minutos): **Actions › CI › Run workflow** y elige `runner = github`.
 
 ## Estructura
 

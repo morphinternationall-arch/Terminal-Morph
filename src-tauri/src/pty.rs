@@ -30,14 +30,21 @@ struct ExitPayload {
     id: u32,
 }
 
-/// Shell del usuario ($SHELL) o zsh, que es el predeterminado en macOS.
+/// Shell del usuario: $SHELL (zsh por defecto en macOS) o PowerShell en Windows.
 #[tauri::command]
 pub fn default_shell() -> String {
+    if cfg!(windows) {
+        return "powershell.exe".into();
+    }
     std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())
 }
 
+fn home_dir_env() -> Option<std::ffi::OsString> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+}
+
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    home_dir_env().map(PathBuf::from)
 }
 
 #[tauri::command]
@@ -56,12 +63,16 @@ pub fn pty_spawn(
     // Shell de login (-l): las apps abiertas desde Finder no heredan el PATH
     // de la terminal, así que el shell lo carga desde ~/.zprofile y compañía.
     let mut cmd = CommandBuilder::new(default_shell());
-    cmd.arg("-l");
+    if cfg!(windows) {
+        cmd.arg("-NoLogo");
+    } else {
+        cmd.arg("-l");
+    }
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "TerminalMorph");
     cmd.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
-    if std::env::var_os("LANG").is_none() {
+    if !cfg!(windows) && std::env::var_os("LANG").is_none() {
         cmd.env("LANG", "es_MX.UTF-8");
     }
     let dir = cwd.map(PathBuf::from).filter(|p| p.is_dir()).or_else(home_dir);
