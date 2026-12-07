@@ -3,6 +3,8 @@ import { leaf, leaves, neighbor, removePane, splitPane, type Direction, type Lay
 import { Pane } from "./pane";
 import { DEFAULT_SETTINGS, FONT_SIZE, SettingsStore } from "./settings";
 import { SettingsPanel } from "./settings-panel";
+import { Sidebar } from "./sidebar";
+import { tools } from "./tools";
 import { applyUiTheme, THEMES } from "./themes";
 
 interface Tab {
@@ -22,9 +24,17 @@ export class App {
   private panesHost = document.getElementById("panes")!;
   private status = document.getElementById("status")!;
   private settingsPanel: SettingsPanel;
+  private sidebar: Sidebar;
+  private metricsText = "";
 
   constructor(private store: SettingsStore) {
     this.settingsPanel = new SettingsPanel(store);
+    this.sidebar = new Sidebar({
+      openTab: (cwd, input) => this.newTab(cwd, input),
+      type: (text) => this.tab?.focused.input(text),
+    });
+    document.getElementById("toggle-sidebar")!.addEventListener("click", () => this.sidebar.toggle());
+    this.startMetrics();
     applyUiTheme(THEMES[store.get().theme]);
     store.subscribe((s) => {
       applyUiTheme(THEMES[s.theme]);
@@ -57,12 +67,13 @@ export class App {
   private createPane(): Pane {
     return new Pane(this.store.get(), {
       onFocus: (p) => this.setFocus(p),
+      onCwd: (p) => p === this.tab?.focused && this.sidebar.setCwd(p.cwd),
       onTitle: () => this.renderTabs(),
       onExit: (p) => this.closePane(p),
     });
   }
 
-  newTab(): void {
+  newTab(cwd?: string, input?: string): void {
     const pane = this.createPane();
     const el = document.createElement("div");
     el.className = "tab-content";
@@ -70,7 +81,7 @@ export class App {
     const tab: Tab = { id: this.nextTabId++, root: leaf(pane), focused: pane, el };
     this.tabs.push(tab);
     this.activate(this.tabs.length - 1);
-    void pane.start().then(() => pane.focus());
+    void pane.start(cwd, input).then(() => pane.focus());
   }
 
   activate(i: number): void {
@@ -80,16 +91,18 @@ export class App {
     this.renderLayout(this.tabs[i]);
     this.renderTabs();
     this.tabs[i].focused.focus();
+    this.sidebar?.setCwd(this.tabs[i].focused.cwd);
   }
 
   split(dir: SplitDir): void {
     const tab = this.tab;
     if (!tab) return;
     const pane = this.createPane();
+    const cwd = tab.focused.cwd ?? undefined; // el panel nuevo abre en la misma carpeta
     tab.root = splitPane(tab.root, tab.focused, pane, dir);
     tab.focused = pane;
     this.renderLayout(tab);
-    void pane.start().then(() => pane.focus());
+    void pane.start(cwd).then(() => pane.focus());
   }
 
   closePane(pane: Pane): void {
@@ -133,6 +146,7 @@ export class App {
     tab.focused = p;
     leaves(tab.root).forEach((x) => x.el.classList.toggle("focused", x === p));
     this.renderTabs();
+    if (tab === this.tab) this.sidebar.setCwd(p.cwd);
   }
 
   private moveFocus(dir: Direction): void {
@@ -227,7 +241,12 @@ export class App {
   private renderStatus(): void {
     const s = this.store.get();
     const m = isMac ? "⌘" : "Ctrl+Shift+";
-    this.status.textContent = `${THEMES[s.theme].name} · ${s.fontFamily} ${s.fontSize}px   ·   ${m}T pestaña  ${m}D dividir  ${m}W cerrar  ${m}, ajustes`;
+    const left = document.createElement("span");
+    left.textContent = `${THEMES[s.theme].name} · ${s.fontFamily} ${s.fontSize}px   ·   ${m}T pestaña  ${m}D dividir  ${m}B panel  ${m}, ajustes`;
+    const right = document.createElement("span");
+    right.className = "metrics";
+    right.textContent = this.metricsText;
+    this.status.replaceChildren(left, right);
   }
 
   // ---------- Atajos ----------
@@ -252,7 +271,8 @@ export class App {
     let handled = true;
     if (e.altKey && k.startsWith("arrow")) {
       this.moveFocus(({ arrowleft: "left", arrowright: "right", arrowup: "up", arrowdown: "down" } as const)[k as "arrowleft"]);
-    } else if (is("t")) this.newTab();
+    } else if (is("t")) this.newTab(tab?.focused.cwd ?? undefined);
+    else if (is("b")) this.sidebar.toggle();
     else if (is("w")) tab && this.closePane(tab.focused);
     else if (is("d")) this.split(e.shiftKey && isMac ? "column" : "row");
     else if (is("e") && !isMac) this.split("column");
@@ -274,6 +294,20 @@ export class App {
 
   private cycleTab(delta: number): void {
     if (this.tabs.length) this.activate((this.active + delta + this.tabs.length) % this.tabs.length);
+  }
+
+  /** CPU y RAM en la barra inferior, cada 2 segundos. */
+  private startMetrics(): void {
+    const gb = (b: number) => (b / 1024 ** 3).toFixed(1);
+    const tick = async () => {
+      const m = await tools.metrics().catch(() => null);
+      if (!m) return;
+      this.metricsText = `CPU ${Math.round(m.cpu)}%   RAM ${gb(m.mem_used)} / ${gb(m.mem_total)} GB`;
+      const el = this.status.querySelector(".metrics");
+      if (el) el.textContent = this.metricsText;
+    };
+    void tick();
+    window.setInterval(() => void tick(), 2000);
   }
 
   private bumpFont(delta: number): void {
