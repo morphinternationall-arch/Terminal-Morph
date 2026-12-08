@@ -54,7 +54,7 @@ pub struct GitStatus {
 }
 
 /// Rutas donde suele estar git: las apps abiertas desde Finder tienen un PATH mínimo.
-fn git_binary() -> PathBuf {
+pub fn git_binary() -> PathBuf {
     for p in ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"] {
         if Path::new(p).exists() {
             return PathBuf::from(p);

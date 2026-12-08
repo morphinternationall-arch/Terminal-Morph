@@ -2,7 +2,7 @@
 
 Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuentes a tu gusto. Hecha con [Tauri 2](https://tauri.app) (Rust) y [xterm.js](https://xtermjs.org), así que abre rápido y usa poca memoria.
 
-## Qué tiene hoy (pasos 2 y 3)
+## Qué tiene hoy (pasos 2, 3 y 4)
 
 - Shell real por panel (zsh o tu `$SHELL`, como shell de login para que cargue tu PATH).
 - Pestañas y paneles divididos a la derecha o abajo, con divisores que se arrastran (doble clic los centra).
@@ -18,6 +18,13 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
   - El borde derecho del panel se arrastra para cambiar su ancho.
 - Editor de archivos con colores de sintaxis para decenas de lenguajes, varios archivos abiertos, buscar (⌘F) y deshacer. ⌘S guarda, ⌘W cierra el archivo, Esc vuelve a la terminal.
 - CPU y RAM en vivo en la barra inferior.
+- **Espacio de IA** (modo IA del panel lateral, ⌘I):
+  - **Sesiones** de Claude Code, Codex o cualquier otro comando, cada una en su pestaña (✦). El punto verde indica que está trabajando y el amarillo que espera.
+  - **Copia aislada** opcional: la sesión trabaja en un `git worktree` con su propia rama (`morph/<nombre>`), junto al repo en `.morph-worktrees/`, así varias sesiones no se pisan.
+  - **Permisos**: «Preguntar» (el agente pide permiso para editar o correr comandos) o «Automático» (edita la carpeta sin preguntar; Claude con `acceptEdits`, Codex con `-a never -s workspace-write`).
+  - **Revisar cambios**: lista de archivos con su diff; aprueba o rechaza cada uno, guarda lo aprobado como commit e integra la rama en la de origen. Cerrar la sesión borra la copia.
+  - **Instrucciones guardadas**: un clic las escribe en la sesión activa.
+  - Las sesiones se recuerdan; al reabrir una cerrada se retoma la conversación anterior (`claude --continue`, `codex resume --last`).
 
 ## Atajos
 
@@ -33,6 +40,7 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 | ⌘+ / ⌘− / ⌘0 | Tamaño de letra |
 | ⌘K | Limpiar la terminal |
 | ⌘B | Mostrar u ocultar el panel lateral |
+| ⌘I | Cambiar el panel lateral entre Terminal e IA |
 | ⌘S / ⌘W / Esc | En el editor: guardar / cerrar archivo / volver a la terminal |
 | ⌘, | Ajustes |
 
@@ -100,6 +108,7 @@ Si faltan los secretos, la app se compila igual pero sin firmar.
 - `src/editor.ts`, `src/editor-cm.ts`: editor (CodeMirror, se carga al abrir el primer archivo).
 - `src/graph.ts`: carriles de la gráfica de commits.
 - `src-tauri/src/secrets.rs`: contraseñas SSH en el Llavero.
+- `src/agents.ts`, `src/ai-panel.ts`, `src/review.ts`, `src-tauri/src/agents.rs`: Espacio de IA (sesiones, copias aisladas, revisión de cambios).
 - `src/themes.ts`, `src/settings.ts`, `src/settings-panel.ts`: temas y ajustes.
 - `npm run dev` abre la interfaz en el navegador con un shell de demostración, útil para probar el diseño.
 
@@ -108,4 +117,4 @@ Si faltan los secretos, la app se compila igual pero sin firmar.
 1. ~~Alcance y maqueta visual~~
 2. ~~Terminal base para Mac~~
 3. ~~Herramientas de desarrollo: proyectos, explorador y editor, Git con historial, métricas, SSH con Llavero~~
-4. Espacio de IA: sesiones de agentes, diffs para aprobar, Docker e idiomas
+4. **Espacio de IA**: sesiones de agentes, copias aisladas, diffs para aprobar (hecho); Docker e idiomas (siguiente)

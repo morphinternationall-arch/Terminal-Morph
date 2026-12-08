@@ -1,3 +1,4 @@
+import type { AiPanel } from "./ai-panel";
 import { layoutGraph, type GraphRow } from "./graph";
 import { baseName, shellQuote, tools, type Commit, type Entry, type GitStatus } from "./tools";
 
@@ -22,7 +23,7 @@ const WIDTH_KEY = "terminal-morph.sidebar-width.v1";
 const LANE_COLORS = ["var(--accent)", "#7cc4ff", "#6fe3a2", "#f5c26b", "#ff9ecd", "#ff7a85"];
 
 /** Crea un elemento. Los textos van siempre como texto, nunca como HTML. */
-function h<K extends keyof HTMLElementTagNameMap>(
+export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   props: Partial<Record<string, string>> = {},
   ...children: (Node | string | null | false)[]
@@ -50,6 +51,7 @@ export class Sidebar {
   private log: Commit[] = [];
   private graph: GraphRow[] = [];
   private refreshTimer = 0;
+  private ai: AiPanel | null = null;
 
   constructor(private host: SidebarHost) {
     try {
@@ -94,7 +96,7 @@ export class Sidebar {
       this.git = null;
       this.log = [];
       this.graph = [];
-      this.render();
+      this.renderTerminal();
     }
     clearTimeout(this.refreshTimer);
     this.refreshTimer = window.setTimeout(() => void this.refresh(), 250);
@@ -114,7 +116,7 @@ export class Sidebar {
     this.log = git ? (log as Commit[]) : [];
     this.graph = layoutGraph(this.log);
     paths.forEach((p, i) => this.dirs.set(p, lists[i] as Entry[]));
-    this.render();
+    this.renderTerminal();
   }
 
   private saveProjects(): void {
@@ -174,9 +176,52 @@ export class Sidebar {
     });
   }
 
+  setAiPanel(panel: AiPanel): void {
+    this.ai = panel;
+    this.render();
+  }
+
+  get currentCwd(): string | null {
+    return this.cwd;
+  }
+
+  /** La carpeta actual y los proyectos, para elegir dónde trabaja una sesión de IA. */
+  folders(): { label: string; path: string }[] {
+    const out: { label: string; path: string }[] = [];
+    if (this.cwd) out.push({ label: `${baseName(this.cwd)} (carpeta actual)`, path: this.cwd });
+    for (const p of this.projects) if (p.path !== this.cwd) out.push({ label: p.name, path: p.path });
+    return out;
+  }
+
+  showMode(m: "terminal" | "ia"): void {
+    if (this.mode !== m) {
+      this.mode = m;
+      this.render();
+    }
+    this.setVisible(true);
+  }
+
+  get isIaMode(): boolean {
+    return this.mode === "ia" && this.isVisible();
+  }
+
+  /** Estados de las sesiones de IA, sin redibujar el panel. */
+  liveUpdate(counts?: Map<string, number>): void {
+    if (this.mode === "ia") this.ai?.updateLive(this.el, counts);
+  }
+
+  pickFolder(): Promise<string | null> {
+    return tools.pickFolder();
+  }
+
   /** Cambió la lista de archivos abiertos en el editor. */
   refreshEditor(): void {
-    this.render();
+    this.renderTerminal();
+  }
+
+  /** Redibuja solo si se ve el modo Terminal (en IA no se tocan los formularios). */
+  private renderTerminal(): void {
+    if (this.mode === "terminal") this.render();
   }
 
   // ---------- Dibujo ----------
@@ -202,13 +247,7 @@ export class Sidebar {
       if (hist) body.append(hist);
       if (this.hosts.length) body.append(this.sshSection());
     } else {
-      body.append(
-        h("div", { class: "sb-ia" },
-          h("strong", {}, "Espacio de IA"),
-          h("p", {}, "Aquí vivirán tus sesiones con Claude Code y Codex: una pestaña por sesión, cambios para aprobar o rechazar, instrucciones guardadas y la configuración de cada agente."),
-          h("p", { class: "sb-muted" }, "Llega en el paso 4."),
-        ),
-      );
+      if (this.ai) body.append(...this.ai.render());
     }
     this.el.replaceChildren(h("div", { class: "sb-switch", role: "group", "aria-label": "Modo del panel" }, sw("terminal", "Terminal"), sw("ia", "IA")), body);
     body.scrollTop = scroll;
