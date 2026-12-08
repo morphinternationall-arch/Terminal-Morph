@@ -1,4 +1,5 @@
 mod pty;
+mod secrets;
 mod shell_integration;
 mod tools;
 
@@ -18,6 +19,13 @@ pub fn run() {
             tools::ssh_hosts,
             tools::home_dir,
             tools::system_metrics,
+            tools::git_log,
+            tools::read_text_file,
+            tools::write_text_file,
+            secrets::ssh_password_set,
+            secrets::ssh_password_delete,
+            secrets::ssh_password_hosts,
+            secrets::ssh_password_fill,
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar Terminal Morph");

@@ -1,0 +1,206 @@
+/**
+ * Editor de archivos sobre los paneles. CodeMirror se carga la primera vez que
+ * se abre un archivo, así la terminal arranca igual de rápido.
+ */
+import type { EditorState } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
+import { baseName, tools } from "./tools";
+
+type CM = typeof import("./editor-cm");
+
+interface OpenFile {
+  path: string;
+  state: EditorState;
+  saved: string;
+  confirmClose: boolean;
+}
+
+export interface EditorHost {
+  /** Avisa que cambió la lista de archivos abiertos o el que se ve. */
+  onChange(): void;
+  /** El editor se ocultó: devolver el foco a la terminal. */
+  onHide(): void;
+}
+
+export class Editor {
+  readonly el = document.createElement("section");
+  private bar = document.createElement("div");
+  private host_ = document.createElement("div");
+  private msg = document.createElement("span");
+  private files: OpenFile[] = [];
+  private current: OpenFile | null = null;
+  private view: EditorView | null = null;
+  private cm: CM | null = null;
+
+  constructor(parent: HTMLElement, private host: EditorHost) {
+    this.el.id = "editor";
+    this.el.hidden = true;
+    this.el.setAttribute("aria-label", "Editor");
+    this.bar.className = "ed-bar";
+    this.host_.className = "ed-body";
+    this.msg.className = "ed-msg";
+    this.el.append(this.bar, this.host_);
+    parent.append(this.el);
+  }
+
+  get openFiles(): readonly { path: string; dirty: boolean }[] {
+    return this.files.map((f) => ({ path: f.path, dirty: this.isDirty(f) }));
+  }
+
+  isVisible(): boolean {
+    return !this.el.hidden;
+  }
+
+  hasFocus(): boolean {
+    return this.isVisible() && this.el.contains(document.activeElement);
+  }
+
+  async open(path: string): Promise<void> {
+    let f = this.files.find((x) => x.path === path);
+    if (!f) {
+      let text: string;
+      try {
+        text = await tools.readFile(path);
+      } catch (e) {
+        this.show();
+        this.flash(`No se pudo abrir ${baseName(path)}: ${String(e)}`, true);
+        return;
+      }
+      const cm = await this.loadCm();
+      f = { path, state: await cm.createState(text, path, () => this.renderBar()), saved: text, confirmClose: false };
+      this.files.push(f);
+    }
+    this.select(f);
+    this.show();
+  }
+
+  show(): void {
+    this.el.hidden = false;
+    this.renderBar();
+    this.view?.focus();
+  }
+
+  hide(): void {
+    if (this.el.hidden) return;
+    this.stash();
+    this.el.hidden = true;
+    this.host.onHide();
+  }
+
+  async save(): Promise<void> {
+    const f = this.current;
+    if (!f || !this.view) return;
+    const text = this.view.state.doc.toString();
+    try {
+      await tools.writeFile(f.path, text);
+      f.saved = text;
+      this.flash("Guardado");
+    } catch (e) {
+      this.flash(String(e), true);
+    }
+    this.renderBar();
+  }
+
+  /** Cierra el archivo visible; si tiene cambios, pide confirmar con un segundo intento. */
+  closeCurrent(): void {
+    if (this.current) this.close(this.current);
+  }
+
+  private close(f: OpenFile): void {
+    if (f === this.current) this.stash();
+    if (this.isDirty(f) && !f.confirmClose) {
+      f.confirmClose = true;
+      this.flash(`${baseName(f.path)} tiene cambios sin guardar. Ciérralo otra vez para descartarlos.`, true);
+      this.renderBar();
+      return;
+    }
+    const i = this.files.indexOf(f);
+    this.files.splice(i, 1);
+    if (f === this.current) {
+      this.current = null;
+      const next = this.files[Math.min(i, this.files.length - 1)];
+      if (next) this.select(next);
+      else {
+        this.view?.destroy();
+        this.view = null;
+        this.hide();
+      }
+    }
+    this.renderBar();
+  }
+
+  private isDirty(f: OpenFile): boolean {
+    const doc = f === this.current && this.view ? this.view.state.doc : f.state.doc;
+    return doc.length !== f.saved.length || doc.toString() !== f.saved;
+  }
+
+  private stash(): void {
+    if (this.current && this.view) this.current.state = this.view.state;
+  }
+
+  private select(f: OpenFile): void {
+    this.stash();
+    this.current = f;
+    if (!this.view) {
+      this.view = this.cm!.createView(f.state, this.host_);
+    } else {
+      this.view.setState(f.state);
+    }
+    this.renderBar();
+  }
+
+  private async loadCm(): Promise<CM> {
+    this.cm ??= await import("./editor-cm");
+    return this.cm;
+  }
+
+  private flashTimer = 0;
+  private flash(text: string, error = false): void {
+    this.msg.textContent = text;
+    this.msg.classList.toggle("error", error);
+    clearTimeout(this.flashTimer);
+    this.flashTimer = window.setTimeout(() => (this.msg.textContent = ""), error ? 6000 : 1800);
+  }
+
+  private renderBar(): void {
+    const tabs = this.files.map((f) => {
+      const b = document.createElement("button");
+      b.className = "ed-tab" + (f === this.current ? " active" : "");
+      b.title = f.path;
+      const name = document.createElement("span");
+      name.textContent = baseName(f.path);
+      const x = document.createElement("span");
+      x.className = "ed-x";
+      x.setAttribute("role", "button");
+      const dirty = this.isDirty(f);
+      if (!dirty) f.confirmClose = false;
+      x.textContent = f.confirmClose ? "¿descartar?" : dirty ? "●" : "×";
+      x.setAttribute("aria-label", `Cerrar ${baseName(f.path)}`);
+      x.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.close(f);
+      });
+      b.append(name, x);
+      b.addEventListener("click", () => {
+        this.select(f);
+        this.view?.focus();
+      });
+      return b;
+    });
+    const save = document.createElement("button");
+    save.className = "ed-btn";
+    save.textContent = "Guardar";
+    save.title = "Guardar (⌘S)";
+    save.disabled = !this.current || !this.isDirty(this.current);
+    save.addEventListener("click", () => void this.save());
+    const back = document.createElement("button");
+    back.className = "ed-btn";
+    back.textContent = "Volver a la terminal";
+    back.title = "Esc";
+    back.addEventListener("click", () => this.hide());
+    const spacer = document.createElement("div");
+    spacer.className = "spacer";
+    this.bar.replaceChildren(...tabs, spacer, this.msg, save, back);
+    this.host.onChange();
+  }
+}

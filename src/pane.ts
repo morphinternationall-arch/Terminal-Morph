@@ -5,7 +5,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { backend } from "./backend";
 import { fontStack, type Settings } from "./settings";
 import { THEMES } from "./themes";
-import { parseOsc7 } from "./tools";
+import { isPasswordPrompt, parseOsc7, tools } from "./tools";
 
 export interface PaneEvents {
   onFocus(p: Pane): void;
@@ -28,6 +28,11 @@ export class Pane {
   private fitQueued = false;
   private disposed = false;
   private highlight: boolean;
+  /** Host cuya contraseña del Llavero se escribirá cuando ssh la pida. */
+  private sshHost: string | null = null;
+  private sshUntil = 0;
+  private outTail = "";
+  private decoder = new TextDecoder();
 
   constructor(settings: Settings, private events: PaneEvents) {
     this.el.className = "pane";
@@ -81,11 +86,34 @@ export class Pane {
     this.resizeObs.observe(this.el);
     this.fit();
     try {
-      this.ptyId = await backend.spawn(this.term.cols, this.term.rows, (d) => this.term.write(d), { cwd: cwd ?? undefined, highlight: this.highlight });
+      this.ptyId = await backend.spawn(this.term.cols, this.term.rows, (d) => this.onOutput(d), { cwd: cwd ?? undefined, highlight: this.highlight });
       if (this.disposed) backend.kill(this.ptyId);
       else if (initialInput) backend.write(this.ptyId, initialInput);
     } catch (e) {
       this.term.write(`\x1b[31mNo se pudo iniciar el shell: ${String(e)}\x1b[0m\r\n`);
+    }
+  }
+
+  /** Al conectar por ssh, escribe la contraseña guardada la primera vez que se pida (máx. 60 s). */
+  watchSshPassword(host: string): void {
+    this.sshHost = host;
+    this.sshUntil = Date.now() + 60_000;
+    this.outTail = "";
+  }
+
+  private onOutput(d: Uint8Array | string): void {
+    this.term.write(d);
+    if (!this.sshHost) return;
+    if (Date.now() > this.sshUntil) {
+      this.sshHost = null;
+      return;
+    }
+    const text = typeof d === "string" ? d : this.decoder.decode(d, { stream: true });
+    this.outTail = (this.outTail + text).slice(-300);
+    if (isPasswordPrompt(this.outTail) && this.ptyId !== null) {
+      const host = this.sshHost;
+      this.sshHost = null; // una sola vez: si falla, el usuario escribe la suya
+      void tools.sshFill(this.ptyId, host).catch((e) => this.term.write(`\r\n\x1b[33m${String(e)}\x1b[0m\r\n`));
     }
   }
 

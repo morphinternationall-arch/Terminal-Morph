@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseName, parseOsc7, shellQuote } from "../src/tools";
+import { baseName, parseOsc7, shellQuote, isPasswordPrompt } from "../src/tools";
 
 describe("utilidades del panel lateral", () => {
   it("lee la carpeta actual que manda el shell", () => {
@@ -13,5 +13,13 @@ describe("utilidades del panel lateral", () => {
     expect(baseName("/Users/ana/api-server/")).toBe("api-server");
     expect(shellQuote("/tmp/a.txt")).toBe("/tmp/a.txt");
     expect(shellQuote("/tmp/mi archivo's")).toBe(`'/tmp/mi archivo'\\''s'`);
+  });
+});
+
+describe("isPasswordPrompt", () => {
+  it("reconoce las preguntas de ssh", () => {
+    expect(isPasswordPrompt("ana@prod-01's password: ")).toBe(true);
+    expect(isPasswordPrompt("Enter passphrase for key '/Users/a/.ssh/id_ed25519': ")).toBe(true);
+    expect(isPasswordPrompt("Last login: hoy\r\n$ ")).toBe(false);
   });
 });

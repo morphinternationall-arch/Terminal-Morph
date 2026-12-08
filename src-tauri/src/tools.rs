@@ -45,6 +45,8 @@ pub struct GitFile {
 
 #[derive(Serialize, Debug, PartialEq)]
 pub struct GitStatus {
+    /// Raíz del repositorio: las rutas de `files` son relativas a ella.
+    root: String,
     branch: String,
     ahead: u32,
     behind: u32,
@@ -63,7 +65,7 @@ fn git_binary() -> PathBuf {
 
 /// Interpreta `git status --porcelain=v1 -b`.
 pub fn parse_status(out: &str) -> GitStatus {
-    let mut st = GitStatus { branch: String::new(), ahead: 0, behind: 0, files: vec![] };
+    let mut st = GitStatus { root: String::new(), branch: String::new(), ahead: 0, behind: 0, files: vec![] };
     for line in out.lines() {
         if let Some(head) = line.strip_prefix("## ") {
             let (name, rest) = head.split_once("...").map(|(a, b)| (a, Some(b))).unwrap_or((head, None));
@@ -96,6 +98,9 @@ pub fn git_status(path: String) -> Option<GitStatus> {
     }
     let mut st = parse_status(&String::from_utf8_lossy(&out.stdout));
     st.files.truncate(200);
+    if let Ok(o) = Command::new(git_binary()).args(["-C", &path, "rev-parse", "--show-toplevel"]).output() {
+        st.root = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    }
     Some(st)
 }
 
@@ -156,6 +161,83 @@ pub fn system_metrics(state: State<'_, Metrics>) -> Option<MetricsSnapshot> {
     Some(MetricsSnapshot { cpu: sys.global_cpu_usage(), mem_used: sys.used_memory(), mem_total: sys.total_memory() })
 }
 
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Commit {
+    hash: String,
+    parents: Vec<String>,
+    subject: String,
+    author: String,
+    date: String,
+    refs: Vec<String>,
+}
+
+/// Interpreta `git log` con campos separados por 0x1f y commits por 0x1e.
+pub fn parse_log(out: &str) -> Vec<Commit> {
+    out.split('\u{1e}')
+        .filter_map(|rec| {
+            let f: Vec<&str> = rec.trim_matches(['\n', '\r']).split('\u{1f}').collect();
+            if f.len() < 6 || f[0].is_empty() {
+                return None;
+            }
+            Some(Commit {
+                hash: f[0].to_string(),
+                parents: f[1].split_whitespace().map(String::from).collect(),
+                subject: f[2].to_string(),
+                author: f[3].to_string(),
+                date: f[4].to_string(),
+                refs: f[5].split(", ").filter(|r| !r.is_empty()).map(String::from).collect(),
+            })
+        })
+        .collect()
+}
+
+/// Últimos commits de todas las ramas, en orden topológico, para la gráfica.
+#[tauri::command]
+pub fn git_log(path: String, limit: Option<u32>) -> Vec<Commit> {
+    let n = format!("-n{}", limit.unwrap_or(80).min(500));
+    let out = Command::new(git_binary())
+        .args(["-C", &path, "log", "--all", "--topo-order", &n, "--date=relative"])
+        .arg("--pretty=format:%H%x1f%P%x1f%s%x1f%an%x1f%ad%x1f%D%x1e")
+        .output();
+    match out {
+        Ok(o) if o.status.success() => parse_log(&String::from_utf8_lossy(&o.stdout)),
+        _ => vec![],
+    }
+}
+
+const MAX_EDIT: u64 = 2 * 1024 * 1024;
+
+/// Lee un archivo de texto para el editor (máximo 2 MB, sin binarios).
+#[tauri::command]
+pub fn read_text_file(path: String) -> Result<String, String> {
+    let meta = std::fs::metadata(&path).map_err(|e| format!("no se pudo abrir: {e}"))?;
+    if meta.len() > MAX_EDIT {
+        return Err("el archivo pesa más de 2 MB".into());
+    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("no se pudo leer: {e}"))?;
+    if bytes.iter().take(8000).any(|b| *b == 0) {
+        return Err("parece un archivo binario".into());
+    }
+    String::from_utf8(bytes).map_err(|_| "no es texto UTF-8".into())
+}
+
+/// Guarda el archivo: escribe a un temporal y lo renombra, para no dejarlo a medias.
+#[tauri::command]
+pub fn write_text_file(path: String, content: String) -> Result<(), String> {
+    let target = PathBuf::from(&path);
+    let dir = target.parent().ok_or("ruta inválida")?;
+    let name = target.file_name().ok_or("ruta inválida")?.to_string_lossy();
+    let tmp = dir.join(format!(".{name}.morph-tmp"));
+    std::fs::write(&tmp, content.as_bytes()).map_err(|e| format!("no se pudo guardar: {e}"))?;
+    if let Ok(meta) = std::fs::metadata(&target) {
+        let _ = std::fs::set_permissions(&tmp, meta.permissions());
+    }
+    std::fs::rename(&tmp, &target).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("no se pudo guardar: {e}")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,5 +257,27 @@ mod tests {
     fn lee_hosts_ssh() {
         let cfg = "Host *\n  ForwardAgent no\nHost prod staging\n  HostName 1.2.3.4\nhost dev\n";
         assert_eq!(parse_ssh_hosts(cfg), vec!["prod", "staging", "dev"]);
+    }
+
+    #[test]
+    fn lee_historial() {
+        let out = "a1\u{1f}b2 c3\u{1f}Une ramas\u{1f}Ana\u{1f}hace 2 horas\u{1f}HEAD -> main, origin/main\u{1e}\nb2\u{1f}\u{1f}Inicio\u{1f}Ana\u{1f}ayer\u{1f}\u{1e}";
+        let log = parse_log(out);
+        assert_eq!(log.len(), 2);
+        assert_eq!(log[0].parents, vec!["b2", "c3"]);
+        assert_eq!(log[0].refs, vec!["HEAD -> main", "origin/main"]);
+        assert!(log[1].parents.is_empty() && log[1].refs.is_empty());
+    }
+
+    #[test]
+    fn lee_y_guarda_texto() {
+        let dir = std::env::temp_dir().join(format!("morph-edit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("hola.txt").to_string_lossy().into_owned();
+        write_text_file(f.clone(), "hola ñ\n".into()).unwrap();
+        assert_eq!(read_text_file(f.clone()).unwrap(), "hola ñ\n");
+        std::fs::write(&f, [0u8, 1, 2]).unwrap();
+        assert!(read_text_file(f).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

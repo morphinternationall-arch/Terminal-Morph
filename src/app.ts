@@ -3,6 +3,7 @@ import { leaf, leaves, neighbor, removePane, splitPane, type Direction, type Lay
 import { Pane } from "./pane";
 import { DEFAULT_SETTINGS, FONT_SIZE, SettingsStore } from "./settings";
 import { SettingsPanel } from "./settings-panel";
+import { Editor } from "./editor";
 import { Sidebar } from "./sidebar";
 import { tools } from "./tools";
 import { applyUiTheme, THEMES } from "./themes";
@@ -25,13 +26,27 @@ export class App {
   private status = document.getElementById("status")!;
   private settingsPanel: SettingsPanel;
   private sidebar: Sidebar;
+  private editor: Editor;
   private metricsText = "";
 
   constructor(private store: SettingsStore) {
     this.settingsPanel = new SettingsPanel(store);
+    this.editor = new Editor(this.panesHost, {
+      onChange: () => this.sidebar?.refreshEditor(),
+      onHide: () => this.tab?.focused.focus(),
+    });
     this.sidebar = new Sidebar({
       openTab: (cwd, input) => this.newTab(cwd, input),
-      type: (text) => this.tab?.focused.input(text),
+      type: (text) => {
+        this.editor.hide();
+        this.tab?.focused.input(text);
+      },
+      openFile: (path) => void this.editor.open(path),
+      openSsh: (host, auto) => {
+        const pane = this.newTab(undefined, `ssh ${host}\r`);
+        if (auto) pane.watchSshPassword(host);
+      },
+      editorFiles: () => this.editor?.openFiles ?? [],
     });
     document.getElementById("toggle-sidebar")!.addEventListener("click", () => this.sidebar.toggle());
     this.startMetrics();
@@ -73,7 +88,7 @@ export class App {
     });
   }
 
-  newTab(cwd?: string, input?: string): void {
+  newTab(cwd?: string, input?: string): Pane {
     const pane = this.createPane();
     const el = document.createElement("div");
     el.className = "tab-content";
@@ -82,10 +97,12 @@ export class App {
     this.tabs.push(tab);
     this.activate(this.tabs.length - 1);
     void pane.start(cwd, input).then(() => pane.focus());
+    return pane;
   }
 
   activate(i: number): void {
     if (i < 0 || i >= this.tabs.length) return;
+    this.editor?.hide();
     this.active = i;
     this.tabs.forEach((t, j) => t.el.classList.toggle("hidden", j !== i));
     this.renderLayout(this.tabs[i]);
@@ -253,6 +270,11 @@ export class App {
 
   private onKey(e: KeyboardEvent): void {
     if (this.settingsPanel.isOpen()) return;
+    if (this.editor.isVisible() && this.onEditorKey(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     // Ctrl+Tab / Ctrl+Shift+Tab: siguiente / anterior pestaña.
     if (e.ctrlKey && !e.metaKey && e.key === "Tab") {
       this.cycleTab(e.shiftKey ? -1 : 1);
@@ -290,6 +312,17 @@ export class App {
       e.preventDefault();
       e.stopPropagation();
     }
+  }
+
+  /** Atajos mientras se ve el editor: ⌘S guarda, ⌘W cierra el archivo, Esc vuelve a la terminal. */
+  private onEditorKey(e: KeyboardEvent): boolean {
+    const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey;
+    const k = e.key.toLowerCase();
+    if (mod && (k === "s" || e.code === "KeyS")) void this.editor.save();
+    else if (mod && (k === "w" || e.code === "KeyW")) this.editor.closeCurrent();
+    else if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".cm-panel")) this.editor.hide();
+    else return false;
+    return true;
   }
 
   private cycleTab(delta: number): void {
