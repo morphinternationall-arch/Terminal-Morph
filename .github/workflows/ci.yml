@@ -1,0 +1,120 @@
+name: CI
+
+# Las compilaciones de Mac y Windows corren en TUS computadoras (runners
+# propios), que no gastan minutos de GitHub Actions. Si alguna está apagada,
+# el trabajo espera en cola hasta que se encienda.
+# Para usar las máquinas de GitHub en una corrida puntual: Actions › CI ›
+# Run workflow › runner = github (esa sí gasta minutos).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Dónde compilar"
+        type: choice
+        options: [propio, github]
+        default: propio
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    name: Pruebas y tipos
+    # Linux en GitHub cuesta 1 minuto por minuto y esto tarda menos de uno.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  macos:
+    name: App para macOS
+    needs: pruebas
+    runs-on: ${{ inputs.runner == 'github' && 'macos-latest' || fromJSON('["self-hosted","macOS"]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: npm ci
+      # Firma con tu certificado "Developer ID Application" y notariza con
+      # Apple, para que macOS no la bloquee. Si faltan los secretos, se
+      # compila igual con firma local (y macOS pedirá `xattr -cr`).
+      - name: Preparar firma de Apple
+        shell: bash
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          if [ -z "$CERT" ] || [ -z "$IDENTITY" ]; then
+            echo "::warning::Sin certificado de Apple en los secretos: la app saldrá sin firmar."
+            exit 0
+          fi
+          {
+            echo "APPLE_CERTIFICATE=$CERT"
+            echo "APPLE_CERTIFICATE_PASSWORD=$CERT_PASSWORD"
+            echo "APPLE_SIGNING_IDENTITY=$IDENTITY"
+          } >> "$GITHUB_ENV"
+          if [ -n "$API_KEY_P8" ] && [ -n "$API_KEY" ] && [ -n "$API_ISSUER" ]; then
+            printf '%s' "$API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+            {
+              echo "APPLE_API_ISSUER=$API_ISSUER"
+              echo "APPLE_API_KEY=$API_KEY"
+              echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::Sin llave de App Store Connect: la app saldrá firmada pero sin notarizar."
+          fi
+      - name: Compilar app universal (Apple Silicon + Intel)
+        run: npx tauri build --target universal-apple-darwin --bundles app,dmg
+      - name: Verificar firma
+        if: env.APPLE_SIGNING_IDENTITY != ''
+        run: |
+          APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/Terminal Morph.app"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          spctl --assess --type execute --verbose=4 "$APP" || echo "::warning::Gatekeeper aún no la acepta (¿falta notarizar?)"
+      - name: Borrar llave temporal
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Terminal-Morph-macOS
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  windows:
+    name: App para Windows
+    needs: pruebas
+    runs-on: ${{ inputs.runner == 'github' && 'windows-latest' || fromJSON('["self-hosted","Windows"]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: Compilar instalador
+        run: npx tauri build --bundles nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Terminal-Morph-Windows
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error

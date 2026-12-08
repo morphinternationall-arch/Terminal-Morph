@@ -1,0 +1,283 @@
+import { backend } from "./backend";
+import { leaf, leaves, neighbor, removePane, splitPane, type Direction, type LayoutNode, type SplitDir } from "./layout";
+import { Pane } from "./pane";
+import { DEFAULT_SETTINGS, FONT_SIZE, SettingsStore } from "./settings";
+import { SettingsPanel } from "./settings-panel";
+import { applyUiTheme, THEMES } from "./themes";
+
+interface Tab {
+  id: number;
+  root: LayoutNode<Pane>;
+  focused: Pane;
+  el: HTMLDivElement;
+}
+
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform) || navigator.userAgent.includes("Mac OS");
+
+export class App {
+  private tabs: Tab[] = [];
+  private active = -1;
+  private nextTabId = 1;
+  private tabbar = document.getElementById("tabs")!;
+  private panesHost = document.getElementById("panes")!;
+  private status = document.getElementById("status")!;
+  private settingsPanel: SettingsPanel;
+
+  constructor(private store: SettingsStore) {
+    this.settingsPanel = new SettingsPanel(store);
+    applyUiTheme(THEMES[store.get().theme]);
+    store.subscribe((s) => {
+      applyUiTheme(THEMES[s.theme]);
+      this.allPanes().forEach((p) => p.applySettings(s));
+      this.renderStatus();
+    });
+
+    document.getElementById("new-tab")!.addEventListener("click", () => this.newTab());
+    document.getElementById("open-settings")!.addEventListener("click", () => this.settingsPanel.open());
+    window.addEventListener("keydown", (e) => this.onKey(e), { capture: true });
+    backend.onExit((id) => {
+      const pane = this.allPanes().find((p) => p.ptyId === id);
+      if (pane) this.closePane(pane);
+    });
+    document.body.classList.toggle("mac", isMac);
+  }
+
+  start(): void {
+    this.newTab();
+  }
+
+  private allPanes(): Pane[] {
+    return this.tabs.flatMap((t) => leaves(t.root));
+  }
+
+  private get tab(): Tab | undefined {
+    return this.tabs[this.active];
+  }
+
+  private createPane(): Pane {
+    return new Pane(this.store.get(), {
+      onFocus: (p) => this.setFocus(p),
+      onTitle: () => this.renderTabs(),
+      onExit: (p) => this.closePane(p),
+    });
+  }
+
+  newTab(): void {
+    const pane = this.createPane();
+    const el = document.createElement("div");
+    el.className = "tab-content";
+    this.panesHost.appendChild(el);
+    const tab: Tab = { id: this.nextTabId++, root: leaf(pane), focused: pane, el };
+    this.tabs.push(tab);
+    this.activate(this.tabs.length - 1);
+    void pane.start().then(() => pane.focus());
+  }
+
+  activate(i: number): void {
+    if (i < 0 || i >= this.tabs.length) return;
+    this.active = i;
+    this.tabs.forEach((t, j) => t.el.classList.toggle("hidden", j !== i));
+    this.renderLayout(this.tabs[i]);
+    this.renderTabs();
+    this.tabs[i].focused.focus();
+  }
+
+  split(dir: SplitDir): void {
+    const tab = this.tab;
+    if (!tab) return;
+    const pane = this.createPane();
+    tab.root = splitPane(tab.root, tab.focused, pane, dir);
+    tab.focused = pane;
+    this.renderLayout(tab);
+    void pane.start().then(() => pane.focus());
+  }
+
+  closePane(pane: Pane): void {
+    const ti = this.tabs.findIndex((t) => leaves(t.root).includes(pane));
+    if (ti < 0) return;
+    const tab = this.tabs[ti];
+    const siblings = leaves(tab.root);
+    const idx = siblings.indexOf(pane);
+    const root = removePane(tab.root, pane);
+    pane.dispose();
+    if (!root) {
+      this.closeTab(ti);
+      return;
+    }
+    tab.root = root;
+    if (tab.focused === pane) {
+      const rest = leaves(root);
+      tab.focused = rest[Math.min(idx, rest.length - 1)] ?? rest[0];
+    }
+    this.renderLayout(tab);
+    if (ti === this.active) tab.focused.focus();
+    this.renderTabs();
+  }
+
+  closeTab(i: number): void {
+    const [tab] = this.tabs.splice(i, 1);
+    leaves(tab.root).forEach((p) => p.dispose());
+    tab.el.remove();
+    if (this.tabs.length === 0) {
+      this.active = -1;
+      this.newTab();
+      return;
+    }
+    const next = i < this.active ? this.active - 1 : i === this.active ? Math.min(i, this.tabs.length - 1) : this.active;
+    this.activate(next);
+  }
+
+  private setFocus(p: Pane): void {
+    const tab = this.tabs.find((t) => leaves(t.root).includes(p));
+    if (!tab || tab.focused === p) return;
+    tab.focused = p;
+    leaves(tab.root).forEach((x) => x.el.classList.toggle("focused", x === p));
+    this.renderTabs();
+  }
+
+  private moveFocus(dir: Direction): void {
+    const tab = this.tab;
+    if (!tab) return;
+    const others = leaves(tab.root).filter((p) => p !== tab.focused).map((pane) => ({ pane, rect: pane.el.getBoundingClientRect() }));
+    const next = neighbor(tab.focused.el.getBoundingClientRect(), others, dir);
+    if (next) next.focus();
+  }
+
+  // ---------- Dibujo ----------
+
+  private renderLayout(tab: Tab): void {
+    const build = (node: LayoutNode<Pane>): HTMLElement => {
+      if (node.kind === "leaf") return node.pane.el;
+      const box = document.createElement("div");
+      box.className = `split ${node.dir}`;
+      const a = document.createElement("div");
+      const b = document.createElement("div");
+      a.className = b.className = "split-child";
+      const setRatio = () => {
+        a.style.flex = `${node.ratio} 1 0`;
+        b.style.flex = `${1 - node.ratio} 1 0`;
+      };
+      setRatio();
+      a.appendChild(build(node.a));
+      b.appendChild(build(node.b));
+      const divider = document.createElement("div");
+      divider.className = "divider";
+      divider.setAttribute("role", "separator");
+      divider.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        divider.setPointerCapture(e.pointerId);
+        document.body.classList.add(node.dir === "row" ? "resizing-col" : "resizing-row");
+        const rect = box.getBoundingClientRect();
+        const move = (ev: PointerEvent) => {
+          const r = node.dir === "row" ? (ev.clientX - rect.left) / rect.width : (ev.clientY - rect.top) / rect.height;
+          node.ratio = Math.min(0.9, Math.max(0.1, r));
+          setRatio();
+        };
+        const up = () => {
+          divider.removeEventListener("pointermove", move);
+          divider.removeEventListener("pointerup", up);
+          document.body.classList.remove("resizing-col", "resizing-row");
+        };
+        divider.addEventListener("pointermove", move);
+        divider.addEventListener("pointerup", up);
+      });
+      divider.addEventListener("dblclick", () => {
+        node.ratio = 0.5;
+        setRatio();
+      });
+      box.append(a, divider, b);
+      return box;
+    };
+    const panes = leaves(tab.root);
+    tab.el.replaceChildren(build(tab.root));
+    tab.el.classList.toggle("multi", panes.length > 1);
+    panes.forEach((p) => {
+      p.el.classList.toggle("focused", p === tab.focused);
+      p.scheduleFit();
+    });
+  }
+
+  private renderTabs(): void {
+    const frag = document.createDocumentFragment();
+    this.tabs.forEach((t, i) => {
+      const btn = document.createElement("button");
+      btn.className = "tab" + (i === this.active ? " active" : "");
+      btn.title = t.focused.title;
+      const label = document.createElement("span");
+      label.className = "tab-label";
+      const n = leaves(t.root).length;
+      label.textContent = t.focused.title + (n > 1 ? ` · ${n}` : "");
+      const close = document.createElement("span");
+      close.className = "tab-close";
+      close.setAttribute("aria-label", "Cerrar pestaña");
+      close.textContent = "×";
+      close.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.closeTab(i);
+      });
+      btn.append(label, close);
+      btn.addEventListener("click", () => this.activate(i));
+      btn.addEventListener("auxclick", (e) => e.button === 1 && this.closeTab(i));
+      frag.appendChild(btn);
+    });
+    this.tabbar.replaceChildren(frag);
+    this.renderStatus();
+  }
+
+  private renderStatus(): void {
+    const s = this.store.get();
+    const m = isMac ? "⌘" : "Ctrl+Shift+";
+    this.status.textContent = `${THEMES[s.theme].name} · ${s.fontFamily} ${s.fontSize}px   ·   ${m}T pestaña  ${m}D dividir  ${m}W cerrar  ${m}, ajustes`;
+  }
+
+  // ---------- Atajos ----------
+
+  private onKey(e: KeyboardEvent): void {
+    if (this.settingsPanel.isOpen()) return;
+    // Ctrl+Tab / Ctrl+Shift+Tab: siguiente / anterior pestaña.
+    if (e.ctrlKey && !e.metaKey && e.key === "Tab") {
+      this.cycleTab(e.shiftKey ? -1 : 1);
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey;
+    if (!mod) return;
+    // Se mira la tecla y también su posición física (e.code), para que los
+    // atajos funcionen con Shift y con teclados en español.
+    const k = e.key.toLowerCase();
+    const is = (letter: string) => k === letter || e.code === `Key${letter.toUpperCase()}`;
+    const digit = /^Digit([0-9])$/.exec(e.code)?.[1] ?? (/^[0-9]$/.test(k) ? k : null);
+    const tab = this.tab;
+    let handled = true;
+    if (e.altKey && k.startsWith("arrow")) {
+      this.moveFocus(({ arrowleft: "left", arrowright: "right", arrowup: "up", arrowdown: "down" } as const)[k as "arrowleft"]);
+    } else if (is("t")) this.newTab();
+    else if (is("w")) tab && this.closePane(tab.focused);
+    else if (is("d")) this.split(e.shiftKey && isMac ? "column" : "row");
+    else if (is("e") && !isMac) this.split("column");
+    else if (e.code === "BracketLeft" && e.shiftKey) this.cycleTab(-1);
+    else if (e.code === "BracketRight" && e.shiftKey && isMac) this.cycleTab(1);
+    else if (digit === "0") this.store.update({ fontSize: DEFAULT_SETTINGS.fontSize });
+    else if (digit) this.activate(digit === "9" ? this.tabs.length - 1 : Number(digit) - 1);
+    else if (k === "," || e.code === "Comma") this.settingsPanel.open();
+    else if (k === "=" || k === "+" || e.code === "Equal" || e.code === "NumpadAdd") this.bumpFont(1);
+    else if (k === "-" || e.code === "Minus" || e.code === "NumpadSubtract") this.bumpFont(-1);
+    else if (is("k")) tab?.focused.term.clear();
+    else if (is("c") && tab?.focused.term.hasSelection()) void navigator.clipboard.writeText(tab.focused.term.getSelection());
+    else handled = false; // ⌘V y demás siguen su camino normal
+    if (handled) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }
+
+  private cycleTab(delta: number): void {
+    if (this.tabs.length) this.activate((this.active + delta + this.tabs.length) % this.tabs.length);
+  }
+
+  private bumpFont(delta: number): void {
+    const size = Math.min(FONT_SIZE.max, Math.max(FONT_SIZE.min, this.store.get().fontSize + delta));
+    this.store.update({ fontSize: size });
+  }
+}

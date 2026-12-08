@@ -1,0 +1,4 @@
+ZDOTDIR="$MORPH_USER_ZDOTDIR"
+[[ -f "$ZDOTDIR/.zlogin" ]] && source "$ZDOTDIR/.zlogin"
+export ZDOTDIR
+unset MORPH_ZDOTDIR MORPH_USER_ZDOTDIR
