@@ -41,7 +41,7 @@ class DemoBackend implements PtyBackend {
   private next = 0;
   private sessions = new Map<number, { out: (d: string) => void; line: string }>();
   private exitCb: (id: number) => void = () => {};
-  private prompt = "\x1b[32m~/demo\x1b[0m \x1b[35m❯\x1b[0m ";
+  private prompt = "\x1b]7;file://demo/demo\x07\x1b[32m~/demo\x1b[0m \x1b[35m❯\x1b[0m ";
 
   async spawn(_c: number, _r: number, onData: (d: string) => void) {
     const id = ++this.next;

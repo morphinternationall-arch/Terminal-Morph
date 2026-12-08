@@ -14,9 +14,25 @@ const ZSH_FILES: [(&str, &str); 4] = [
 ];
 const BASH_RC: &str = include_str!("../shell/morph.bash");
 
-/// Resaltado para PowerShell (PSReadLine). Va en línea con -Command para no
-/// depender de la política de ejecución de scripts de Windows.
-const PWSH_SETUP: &str = "if (Get-Module -ListAvailable PSReadLine) { $e=[char]27; Set-PSReadLineOption -Colors @{ Default=\"$e[35m\"; Command=\"$e[95m\"; Parameter=\"$e[35m\"; Variable=\"$e[35m\" } }";
+/// Integración para PowerShell: avisa la carpeta actual (OSC 7) en cada
+/// prompt y, si está activo, colorea lo que escribes con PSReadLine. Va en
+/// línea con -Command para no depender de la política de ejecución.
+fn pwsh_setup(highlight: bool) -> String {
+    // Sin comillas dobles: así el argumento sobrevive intacto a la línea de
+    // comandos de Windows.
+    let mut s = String::from(
+        "$global:__morphPrompt = $function:prompt; \
+         function global:prompt { $p = $executionContext.SessionState.Path.CurrentLocation.ProviderPath; \
+         ([char]27 + ']7;file://localhost/' + ($p -replace '\\\\','/') + [char]7) + (& $global:__morphPrompt) }; ",
+    );
+    if highlight {
+        s.push_str(
+            "if (Get-Module -ListAvailable PSReadLine) { $e = [char]27; \
+             Set-PSReadLineOption -Colors @{ Default = $e + '[35m'; Command = $e + '[95m'; Parameter = $e + '[35m'; Variable = $e + '[35m' } }",
+        );
+    }
+    s
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ShellKind {
@@ -57,13 +73,14 @@ fn install(dir: &Path) -> std::io::Result<()> {
     write_if_changed(&dir.join("morph.bash"), BASH_RC)
 }
 
-/// Arma el comando del shell. Con `highlight` en falso o si algo falla al
-/// preparar la integración, se abre el shell normal.
+/// Arma el comando del shell con la integración de Terminal Morph. Si algo
+/// falla al prepararla, se abre el shell normal.
 pub fn build_command(shell: &str, highlight: bool, data_dir: Option<PathBuf>) -> CommandBuilder {
     let mut cmd = CommandBuilder::new(shell);
+    cmd.env("MORPH_HIGHLIGHT", if highlight { "1" } else { "0" });
     let kind = kind_of(shell);
     let dir = data_dir.map(|d| d.join("shell-integration"));
-    let ready = highlight && dir.as_deref().map(|d| install(d).is_ok()).unwrap_or(false);
+    let ready = dir.as_deref().map(|d| install(d).is_ok()).unwrap_or(false);
 
     match (kind, ready) {
         (ShellKind::Zsh, true) => {
@@ -81,10 +98,10 @@ pub fn build_command(shell: &str, highlight: bool, data_dir: Option<PathBuf>) ->
             cmd.arg(dir.join("morph.bash"));
             cmd.arg("-i");
         }
-        (ShellKind::PowerShell, true) => {
-            cmd.args(["-NoLogo", "-NoExit", "-Command", PWSH_SETUP]);
+        (ShellKind::PowerShell, _) => {
+            let setup = pwsh_setup(highlight);
+            cmd.args(["-NoLogo", "-NoExit", "-Command", &setup]);
         }
-        (ShellKind::PowerShell, false) => cmd.arg("-NoLogo"),
         // Shell de login (-l): las apps abiertas desde Finder no heredan el
         // PATH de la terminal, así que el shell lo carga de tus archivos.
         _ => cmd.arg("-l"),
@@ -102,6 +119,13 @@ mod tests {
         assert_eq!(kind_of("/opt/homebrew/bin/bash"), ShellKind::Bash);
         assert_eq!(kind_of("powershell.exe"), ShellKind::PowerShell);
         assert_eq!(kind_of("/usr/local/bin/fish"), ShellKind::Other);
+    }
+
+    #[test]
+    fn powershell_sin_comillas_dobles() {
+        let s = pwsh_setup(true);
+        assert!(!s.contains('"'));
+        assert!(s.contains(r"-replace '\\','/'"));
     }
 
     #[test]

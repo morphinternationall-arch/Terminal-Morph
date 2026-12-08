@@ -2,7 +2,7 @@
 
 Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuentes a tu gusto. Hecha con [Tauri 2](https://tauri.app) (Rust) y [xterm.js](https://xtermjs.org), así que abre rápido y usa poca memoria.
 
-## Qué tiene hoy (paso 2)
+## Qué tiene hoy (pasos 2 y 3)
 
 - Shell real por panel (zsh o tu `$SHELL`, como shell de login para que cargue tu PATH).
 - Pestañas y paneles divididos a la derecha o abajo, con divisores que se arrastran (doble clic los centra).
@@ -10,6 +10,14 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 - Ajustes de fuente, tamaño, interlineado, cursor, historial y Option como Meta. Se guardan solos.
 - Lo que escribes se ve en otro color que la salida de los comandos (zsh, bash y PowerShell), sin tocar tus archivos de configuración. Se puede apagar en Ajustes.
 - Enlaces clicables y render por GPU (WebGL).
+- Panel lateral (⌘B o el botón junto al logo) con selector Terminal | IA:
+  - **Proyectos**: agrega carpetas y ábrelas en una pestaña nueva con un clic.
+  - **Archivos** de la carpeta donde estás: clic en carpeta la abre, doble clic hace `cd`, clic en archivo lo abre en el editor (⌥ clic pega su ruta).
+  - **Git**: rama, commits por subir o bajar, archivos cambiados y el **historial con gráfica** de ramas y merges.
+  - **SSH**: tus hosts de `~/.ssh/config`, un clic abre la conexión en otra pestaña. Con la llave 🔑 guardas la contraseña en el Llavero de macOS (o el Administrador de credenciales en Windows) y se escribe sola cuando ssh la pide; la contraseña nunca pasa por la interfaz al conectar.
+  - El borde derecho del panel se arrastra para cambiar su ancho.
+- Editor de archivos con colores de sintaxis para decenas de lenguajes, varios archivos abiertos, buscar (⌘F) y deshacer. ⌘S guarda, ⌘W cierra el archivo, Esc vuelve a la terminal.
+- CPU y RAM en vivo en la barra inferior.
 
 ## Atajos
 
@@ -24,6 +32,8 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 | ⌘⌥ + flechas | Moverse entre paneles |
 | ⌘+ / ⌘− / ⌘0 | Tamaño de letra |
 | ⌘K | Limpiar la terminal |
+| ⌘B | Mostrar u ocultar el panel lateral |
+| ⌘S / ⌘W / Esc | En el editor: guardar / cerrar archivo / volver a la terminal |
 | ⌘, | Ajustes |
 
 ## Instalar en tu Mac
@@ -86,12 +96,16 @@ Si faltan los secretos, la app se compila igual pero sin firmar.
 - `src-tauri/src/pty.rs`: abre los shells (PTY) y manda su salida a la interfaz.
 - `src/app.ts`: pestañas, paneles y atajos.
 - `src/layout.ts`: el árbol de paneles divididos.
+- `src/sidebar.ts`, `src/tools.ts`, `src-tauri/src/tools.rs`: panel lateral (archivos, Git, SSH, métricas).
+- `src/editor.ts`, `src/editor-cm.ts`: editor (CodeMirror, se carga al abrir el primer archivo).
+- `src/graph.ts`: carriles de la gráfica de commits.
+- `src-tauri/src/secrets.rs`: contraseñas SSH en el Llavero.
 - `src/themes.ts`, `src/settings.ts`, `src/settings-panel.ts`: temas y ajustes.
 - `npm run dev` abre la interfaz en el navegador con un shell de demostración, útil para probar el diseño.
 
 ## Plan
 
 1. ~~Alcance y maqueta visual~~
-2. **Terminal base para Mac** (este paso)
-3. Herramientas de desarrollo: proyectos, explorador y editor, Git, métricas, SSH
+2. ~~Terminal base para Mac~~
+3. ~~Herramientas de desarrollo: proyectos, explorador y editor, Git con historial, métricas, SSH con Llavero~~
 4. Espacio de IA: sesiones de agentes, diffs para aprobar, Docker e idiomas

@@ -111,6 +111,14 @@ pub fn pty_spawn(
     Ok(id)
 }
 
+/// Escribe bytes en un shell desde Rust (por ejemplo, una contraseña del Llavero).
+pub fn write_bytes(state: &PtyState, id: u32, data: &[u8]) -> Result<(), String> {
+    let mut sessions = state.sessions.lock().unwrap();
+    let s = sessions.get_mut(&id).ok_or("sesión inexistente")?;
+    s.writer.write_all(data).map_err(|e| e.to_string())?;
+    s.writer.flush().map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn pty_write(state: State<'_, PtyState>, id: u32, data: String) -> Result<(), String> {
     let mut sessions = state.sessions.lock().unwrap();

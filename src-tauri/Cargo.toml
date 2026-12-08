@@ -17,6 +17,16 @@ tauri = { version = "2.13", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 portable-pty = "0.9"
+tauri-plugin-dialog = "2.9"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+
+# Contraseñas SSH: Llavero en macOS, Administrador de credenciales en Windows.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", features = ["apple-native"] }
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6", features = ["windows-native"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", features = ["linux-native"] }
 
 [profile.release]
 codegen-units = 1
