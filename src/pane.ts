@@ -1,4 +1,5 @@
 import { Terminal } from "@xterm/xterm";
+import { t } from "./i18n";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -92,7 +93,7 @@ export class Pane {
       if (this.disposed) backend.kill(this.ptyId);
       else if (initialInput) backend.write(this.ptyId, initialInput);
     } catch (e) {
-      this.term.write(`\x1b[31mNo se pudo iniciar el shell: ${String(e)}\x1b[0m\r\n`);
+      this.term.write(`\x1b[31m${t("No se pudo iniciar el shell: {e}", { e: String(e) })}\x1b[0m\r\n`);
     }
   }
 

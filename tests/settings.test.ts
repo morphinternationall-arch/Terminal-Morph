@@ -12,6 +12,11 @@ describe("ajustes", () => {
     expect(s.scrollback).toBe(1000);
   });
 
+  it("idioma: respeta el guardado y deja en español los ajustes viejos", () => {
+    expect(sanitize({ language: "en" }).language).toBe("en");
+    expect(sanitize({ theme: "bosque" }).language).toBe("es");
+  });
+
   it("guarda y vuelve a cargar", () => {
     const mem = new Map<string, string>();
     const storage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) };

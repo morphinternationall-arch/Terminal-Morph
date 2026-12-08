@@ -237,3 +237,12 @@ body.sidebar-hidden .sb-grip { display: none; }
 .rv-line.del { background: color-mix(in srgb, #ff7a85 13%, transparent); }
 .rv-line.hunk { color: var(--accent); opacity: .85; padding: 6px 0 2px 64px; background: transparent; }
 .ai-form select { appearance: none; -webkit-appearance: none; padding-right: 26px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 14px) 50%, calc(100% - 10px) 50%; background-size: 4px 4px; background-repeat: no-repeat; }
+
+/* Docker */
+.dk-row { align-items: flex-start; justify-content: flex-start; position: relative; }
+.dk-row .ai-text { flex: 1; }
+.dk-actions { display: flex; gap: 2px; opacity: 0; flex-shrink: 0; }
+.dk-row:hover .dk-actions, .dk-row:focus-within .dk-actions { opacity: 1; }
+.dk-act { min-width: 20px; height: 20px; display: grid; place-items: center; padding: 0 3px; border-radius: 4px; font: 11px "JetBrains Mono", ui-monospace, monospace; color: var(--muted); cursor: pointer; }
+.dk-act:hover { background: var(--line); color: var(--fg); }
+.dk-project { margin: 6px 8px 2px; font-size: 10.5px; color: var(--muted); letter-spacing: .04em; }

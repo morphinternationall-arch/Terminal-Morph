@@ -1,4 +1,5 @@
 import { FONT_SIZE, type CursorStyle, type SettingsStore } from "./settings";
+import { LANGS, t, type Lang } from "./i18n";
 import { THEME_IDS, THEMES } from "./themes";
 
 const FONTS = ["JetBrains Mono", "SF Mono", "Menlo", "Monaco", "Fira Code", "Cascadia Code"];
@@ -31,37 +32,40 @@ export class SettingsPanel {
     const s = this.store.get();
     const custom = !FONTS.includes(s.fontFamily);
     const themeCards = THEME_IDS.map((id) => {
-      const t = THEMES[id];
-      const dots = (["red", "green", "yellow", "blue", "magenta", "cyan"] as const).map((k) => `<i style="background:${t.terminal[k]}"></i>`).join("");
+      const th = THEMES[id];
+      const dots = (["red", "green", "yellow", "blue", "magenta", "cyan"] as const).map((k) => `<i style="background:${th.terminal[k]}"></i>`).join("");
       return `<button type="button" class="theme-card" data-theme="${id}" aria-pressed="${id === s.theme}">
-        <span class="theme-preview" style="background:${t.terminal.background};color:${t.terminal.foreground}"><span><span style="color:${t.ui.accent}">❯</span> git status</span><span class="dots">${dots}</span></span>
-        <span class="theme-name">${t.name}</span></button>`;
+        <span class="theme-preview" style="background:${th.terminal.background};color:${th.terminal.foreground}"><span><span style="color:${th.ui.accent}">❯</span> git status</span><span class="dots">${dots}</span></span>
+        <span class="theme-name">${t(th.name)}</span></button>`;
     }).join("");
 
     this.dialog.innerHTML = `
       <form method="dialog" class="settings-body">
-        <header><h2>Ajustes</h2><button class="icon-btn" value="close" aria-label="Cerrar ajustes">×</button></header>
-        <section><h3>Tema</h3><div class="theme-grid">${themeCards}</div></section>
+        <header><h2>${t("Ajustes")}</h2><button class="icon-btn" value="close" aria-label="${t("Cerrar ajustes")}">×</button></header>
+        <section><h3>${t("Tema")}</h3><div class="theme-grid">${themeCards}</div></section>
         <section class="grid2">
-          <label>Fuente
-            <select name="font">${FONTS.map((f) => `<option ${f === s.fontFamily ? "selected" : ""}>${f}</option>`).join("")}<option value="__custom" ${custom ? "selected" : ""}>Otra…</option></select>
+          <label>${t("Idioma")}
+            <select name="lang">${LANGS.map((l) => `<option value="${l.id}" ${l.id === s.language ? "selected" : ""}>${l.name}</option>`).join("")}</select>
           </label>
-          <label class="custom-font" ${custom ? "" : "hidden"}>Nombre de la fuente
-            <input name="customFont" value="${custom ? s.fontFamily.replace(/"/g, "&quot;") : ""}" placeholder="Ej. Berkeley Mono">
+          <label>${t("Fuente")}
+            <select name="font">${FONTS.map((f) => `<option ${f === s.fontFamily ? "selected" : ""}>${f}</option>`).join("")}<option value="__custom" ${custom ? "selected" : ""}>${t("Otra…")}</option></select>
           </label>
-          <label>Tamaño <input name="size" type="number" min="${FONT_SIZE.min}" max="${FONT_SIZE.max}" value="${s.fontSize}"></label>
-          <label>Interlineado <span class="range"><input name="lh" type="range" min="1" max="1.6" step="0.05" value="${s.lineHeight}"><output>${s.lineHeight.toFixed(2)}</output></span></label>
-          <label>Cursor
-            <select name="cursor">${(["bar", "block", "underline"] as CursorStyle[]).map((c) => `<option value="${c}" ${c === s.cursorStyle ? "selected" : ""}>${{ bar: "Barra", block: "Bloque", underline: "Subrayado" }[c]}</option>`).join("")}</select>
+          <label class="custom-font" ${custom ? "" : "hidden"}>${t("Nombre de la fuente")}
+            <input name="customFont" value="${custom ? s.fontFamily.replace(/"/g, "&quot;") : ""}" placeholder="${t("Ej. Berkeley Mono")}">
           </label>
-          <label>Historial (líneas) <input name="scrollback" type="number" min="1000" max="100000" step="1000" value="${s.scrollback}"></label>
+          <label>${t("Tamaño")} <input name="size" type="number" min="${FONT_SIZE.min}" max="${FONT_SIZE.max}" value="${s.fontSize}"></label>
+          <label>${t("Interlineado")} <span class="range"><input name="lh" type="range" min="1" max="1.6" step="0.05" value="${s.lineHeight}"><output>${s.lineHeight.toFixed(2)}</output></span></label>
+          <label>${t("Cursor")}
+            <select name="cursor">${(["bar", "block", "underline"] as CursorStyle[]).map((c) => `<option value="${c}" ${c === s.cursorStyle ? "selected" : ""}>${t({ bar: "Barra", block: "Bloque", underline: "Subrayado" }[c])}</option>`).join("")}</select>
+          </label>
+          <label>${t("Historial (líneas)")} <input name="scrollback" type="number" min="1000" max="100000" step="1000" value="${s.scrollback}"></label>
         </section>
         <section class="checks">
-          <label class="check"><input name="blink" type="checkbox" ${s.cursorBlink ? "checked" : ""}> Cursor parpadeante</label>
-          <label class="check"><input name="hl" type="checkbox" ${s.highlightInput ? "checked" : ""}> Resaltar en otro color lo que escribes (aplica a paneles nuevos)</label>
-          <label class="check"><input name="meta" type="checkbox" ${s.optionAsMeta ? "checked" : ""}> Usar Option como Meta (para atajos de shell como Option+B)</label>
+          <label class="check"><input name="blink" type="checkbox" ${s.cursorBlink ? "checked" : ""}> ${t("Cursor parpadeante")}</label>
+          <label class="check"><input name="hl" type="checkbox" ${s.highlightInput ? "checked" : ""}> ${t("Resaltar en otro color lo que escribes (aplica a paneles nuevos)")}</label>
+          <label class="check"><input name="meta" type="checkbox" ${s.optionAsMeta ? "checked" : ""}> ${t("Usar Option como Meta (para atajos de shell como Option+B)")}</label>
         </section>
-        <p class="hint">Atajos: ⌘T nueva pestaña · ⌘D dividir a la derecha · ⌘⇧D dividir abajo · ⌘W cerrar panel · ⌘⌥ flechas para moverte entre paneles · ⌘+ y ⌘− tamaño de letra</p>
+        <p class="hint">${t("Atajos: ⌘T nueva pestaña · ⌘D dividir a la derecha · ⌘⇧D dividir abajo · ⌘W cerrar panel · ⌘⌥ flechas para moverte entre paneles · ⌘+ y ⌘− tamaño de letra")}</p>
       </form>`;
 
     const f = this.dialog.querySelector("form")!;
@@ -83,6 +87,10 @@ export class SettingsPanel {
       const v = Number((e.target as HTMLInputElement).value);
       f.querySelector("output")!.textContent = v.toFixed(2);
       this.store.update({ lineHeight: v });
+    });
+    q<HTMLSelectElement>("lang").addEventListener("change", (e) => {
+      this.store.update({ language: (e.target as HTMLSelectElement).value as Lang });
+      this.render(); // los textos de esta ventana cambian de idioma al momento
     });
     q<HTMLSelectElement>("cursor").addEventListener("change", (e) => this.store.update({ cursorStyle: (e.target as HTMLSelectElement).value as CursorStyle }));
     q<HTMLInputElement>("scrollback").addEventListener("change", (e) => this.store.update({ scrollback: Number((e.target as HTMLInputElement).value) }));

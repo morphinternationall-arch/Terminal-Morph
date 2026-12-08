@@ -1,5 +1,6 @@
 /** Revisión de los cambios de una sesión de IA: diff, aprobar o rechazar por archivo. */
 import { ai, parseDiff, type AgentSession, type Change } from "./agents";
+import { t } from "./i18n";
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, string> = {}, ...children: (Node | string | null | false)[]): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
@@ -16,7 +17,7 @@ export interface ReviewHost {
 }
 
 export class Review {
-  readonly el = h("section", { id: "review", "aria-label": "Revisar cambios" });
+  readonly el = h("section", { id: "review", "aria-label": t("Revisar cambios") });
   private session: AgentSession | null = null;
   private changes: Change[] = [];
   private selected: string | null = null;
@@ -124,7 +125,7 @@ export class Review {
     }
     this.confirmReject = null;
     const s = this.session!;
-    void this.run(() => ai.reject(s.cwd, this.base, path), `Se descartaron los cambios de ${path}.`);
+    void this.run(() => ai.reject(s.cwd, this.base, path), t("Se descartaron los cambios de {path}.", { path }));
   }
 
   private render(): void {
@@ -135,23 +136,23 @@ export class Review {
 
     // Barra superior
     const title = h("div", { class: "rv-title" },
-      h("strong", {}, `Cambios · ${s.name}`),
-      h("span", { class: "rv-sub" }, s.worktree ? `copia aislada en ${s.worktree.branch} · sale de ${s.worktree.base}` : s.cwd),
+      h("strong", {}, t("Cambios · {name}", { name: s.name })),
+      h("span", { class: "rv-sub" }, s.worktree ? t("copia aislada en {branch} · sale de {base}", { branch: s.worktree.branch, base: s.worktree.base }) : s.cwd),
     );
-    const refresh = this.button("Actualizar", () => void this.reload());
-    const all = this.button(`Aprobar todo (${pending})`, () => {
+    const refresh = this.button(t("Actualizar"), () => void this.reload());
+    const all = this.button(t("Aprobar todo ({n})", { n: pending }), () => {
       const list = this.changes.filter((c) => !c.approved).map((c) => c.path);
       void this.run(async () => {
         for (const p of list) await ai.approve(s.cwd, p);
       });
     });
     all.disabled = pending === 0;
-    const close = this.button("Volver a la terminal", () => this.hide());
+    const close = this.button(t("Volver a la terminal"), () => this.hide());
     const bar = h("div", { class: "rv-bar" }, title, h("div", { class: "spacer" }), refresh, all, close);
 
     // Lista de archivos
-    const list = h("div", { class: "rv-list", role: "listbox", "aria-label": "Archivos cambiados" });
-    if (!this.changes.length) list.append(h("p", { class: "rv-empty" }, "Sin cambios por revisar."));
+    const list = h("div", { class: "rv-list", role: "listbox", "aria-label": t("Archivos cambiados") });
+    if (!this.changes.length) list.append(h("p", { class: "rv-empty" }, t("Sin cambios por revisar.")));
     for (const c of this.changes) {
       const b = h("button", { class: "rv-file" + (c.path === this.selected ? " active" : "") + (c.approved ? " ok" : ""), role: "option", "aria-selected": String(c.path === this.selected), title: c.path },
         h("span", { class: `rv-st st-${c.status}` }, c.approved ? "✓" : c.status),
@@ -168,20 +169,20 @@ export class Review {
 
     // Guardar y integrar
     const foot = h("div", { class: "rv-foot" });
-    const input = h("input", { placeholder: "Mensaje del commit", "aria-label": "Mensaje del commit" });
-    const commit = this.button(`Guardar lo aprobado (${approved})`, () => {
+    const input = h("input", { placeholder: t("Mensaje del commit"), "aria-label": t("Mensaje del commit") });
+    const commit = this.button(t("Guardar lo aprobado ({n})", { n: approved }), () => {
       const m = input.value;
       void this.run(async () => {
         const hash = await ai.commit(s.cwd, m);
-        this.say(`Commit ${hash} guardado${s.worktree ? ` en ${s.worktree.branch}` : ""}.`);
+        this.say(s.worktree ? t("Commit {hash} guardado en {branch}.", { hash, branch: s.worktree.branch }) : t("Commit {hash} guardado.", { hash }));
       });
     }, "primary");
     commit.disabled = approved === 0;
     foot.append(input, commit);
     if (s.worktree) {
       const w = s.worktree;
-      const merge = this.button(`Integrar en ${w.base}`, () => void this.run(() => ai.merge(w), `Listo: ${w.branch} quedó integrada en ${w.base}.`));
-      merge.title = `Hace merge de ${w.branch} en ${w.base} dentro de ${w.root}`;
+      const merge = this.button(t("Integrar en {base}", { base: w.base }), () => void this.run(() => ai.merge(w), t("Listo: {branch} quedó integrada en {base}.", { branch: w.branch, base: w.base })));
+      merge.title = t("Hace merge de {branch} en {base} dentro de {root}", { branch: w.branch, base: w.base, root: w.root });
       foot.append(merge);
     }
     const msg = h("p", { class: "rv-msg" + (this.msgError ? " error" : ""), role: "status" }, this.msg);
@@ -192,14 +193,14 @@ export class Review {
     const diff = h("div", { class: "rv-diff" });
     const sel = this.changes.find((c) => c.path === this.selected);
     if (sel) {
-      const approve = this.button(sel.approved ? "Aprobado" : "Aprobar", () => this.approve(sel.path), "primary");
+      const approve = this.button(sel.approved ? t("Aprobado") : t("Aprobar"), () => this.approve(sel.path), "primary");
       approve.disabled = sel.approved;
-      const reject = this.button(this.confirmReject === sel.path ? "¿Seguro? Se pierde este cambio" : "Rechazar", () => this.reject(sel.path), "danger");
-      const edit = this.button("Abrir en el editor", () => this.host.openFile(`${s.cwd.replace(/[\\/]+$/, "")}/${sel.path}`));
+      const reject = this.button(this.confirmReject === sel.path ? t("¿Seguro? Se pierde este cambio") : t("Rechazar"), () => this.reject(sel.path), "danger");
+      const edit = this.button(t("Abrir en el editor"), () => this.host.openFile(`${s.cwd.replace(/[\\/]+$/, "")}/${sel.path}`));
       diff.append(h("div", { class: "rv-diff-bar" }, h("span", { class: "rv-path mono" }, sel.path), h("div", { class: "spacer" }), edit, reject, approve));
       const body = h("div", { class: "rv-lines mono" });
       const rows = parseDiff(this.diffText);
-      if (!rows.some((r) => r.kind !== "meta")) body.append(h("p", { class: "rv-empty" }, sel.status === "D" ? "Archivo borrado." : "Sin diferencias de texto (archivo binario o solo permisos)."));
+      if (!rows.some((r) => r.kind !== "meta")) body.append(h("p", { class: "rv-empty" }, sel.status === "D" ? t("Archivo borrado.") : t("Sin diferencias de texto (archivo binario o solo permisos).")));
       for (const r of rows) {
         if (r.kind === "meta") continue;
         if (r.kind === "hunk") {

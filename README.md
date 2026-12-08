@@ -2,7 +2,7 @@
 
 Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuentes a tu gusto. Hecha con [Tauri 2](https://tauri.app) (Rust) y [xterm.js](https://xtermjs.org), así que abre rápido y usa poca memoria.
 
-## Qué tiene hoy (pasos 2, 3 y 4)
+## Qué tiene hoy
 
 - Shell real por panel (zsh o tu `$SHELL`, como shell de login para que cargue tu PATH).
 - Pestañas y paneles divididos a la derecha o abajo, con divisores que se arrastran (doble clic los centra).
@@ -25,6 +25,8 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
   - **Revisar cambios**: lista de archivos con su diff; aprueba o rechaza cada uno, guarda lo aprobado como commit e integra la rama en la de origen. Cerrar la sesión borra la copia.
   - **Instrucciones guardadas**: un clic las escribe en la sesión activa.
   - Las sesiones se recuerdan; al reabrir una cerrada se retoma la conversación anterior (`claude --continue`, `codex resume --last`).
+- **Docker** en el panel lateral: tus contenedores agrupados por proyecto de compose, con arrancar, detener, reiniciar, ver logs y abrir una terminal dentro. Funciona con Docker Desktop, OrbStack, Colima o Rancher Desktop.
+- **Idiomas**: español e inglés (Ajustes › Idioma). Para agregar otro, se traduce `src/i18n.ts`; un test avisa si falta alguna cadena.
 
 ## Atajos
 
@@ -108,6 +110,8 @@ Si faltan los secretos, la app se compila igual pero sin firmar.
 - `src/editor.ts`, `src/editor-cm.ts`: editor (CodeMirror, se carga al abrir el primer archivo).
 - `src/graph.ts`: carriles de la gráfica de commits.
 - `src-tauri/src/secrets.rs`: contraseñas SSH en el Llavero.
+- `src/i18n.ts`: textos en inglés.
+- `src-tauri/src/docker.rs`: panel de Docker.
 - `src/agents.ts`, `src/ai-panel.ts`, `src/review.ts`, `src-tauri/src/agents.rs`: Espacio de IA (sesiones, copias aisladas, revisión de cambios).
 - `src/themes.ts`, `src/settings.ts`, `src/settings-panel.ts`: temas y ajustes.
 - `npm run dev` abre la interfaz en el navegador con un shell de demostración, útil para probar el diseño.
@@ -117,4 +121,4 @@ Si faltan los secretos, la app se compila igual pero sin firmar.
 1. ~~Alcance y maqueta visual~~
 2. ~~Terminal base para Mac~~
 3. ~~Herramientas de desarrollo: proyectos, explorador y editor, Git con historial, métricas, SSH con Llavero~~
-4. **Espacio de IA**: sesiones de agentes, copias aisladas, diffs para aprobar (hecho); Docker e idiomas (siguiente)
+4. ~~Espacio de IA, Docker e idiomas~~

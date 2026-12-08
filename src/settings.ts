@@ -1,3 +1,4 @@
+import { detectLang, type Lang } from "./i18n";
 import { THEMES, type ThemeId } from "./themes";
 
 export type CursorStyle = "block" | "bar" | "underline";
@@ -12,6 +13,7 @@ export interface Settings {
   optionAsMeta: boolean;
   scrollback: number;
   highlightInput: boolean;
+  language: Lang;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -24,6 +26,7 @@ export const DEFAULT_SETTINGS: Settings = {
   optionAsMeta: true,
   scrollback: 10000,
   highlightInput: true,
+  language: detectLang(),
 };
 
 export const FONT_SIZE = { min: 9, max: 32 } as const;
@@ -35,6 +38,9 @@ const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n
 export function sanitize(raw: unknown): Settings {
   const s = { ...DEFAULT_SETTINGS };
   if (!raw || typeof raw !== "object") return s;
+  // Ajustes guardados antes de que existiera el idioma: se queda en español.
+  const lang = (raw as Record<string, unknown>).language;
+  s.language = lang === "es" || lang === "en" ? lang : "es";
   const r = raw as Record<string, unknown>;
   if (typeof r.theme === "string" && r.theme in THEMES) s.theme = r.theme as ThemeId;
   if (typeof r.fontFamily === "string" && r.fontFamily.trim()) s.fontFamily = r.fontFamily.trim().slice(0, 80);

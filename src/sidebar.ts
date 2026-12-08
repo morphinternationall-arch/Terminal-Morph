@@ -1,6 +1,7 @@
 import type { AiPanel } from "./ai-panel";
+import { t } from "./i18n";
 import { layoutGraph, type GraphRow } from "./graph";
-import { baseName, shellQuote, tools, type Commit, type Entry, type GitStatus } from "./tools";
+import { baseName, shellQuote, tools, type Commit, type DockerInfo, type Entry, type GitStatus } from "./tools";
 
 export interface SidebarHost {
   /** Abre una pestaña nueva, opcionalmente en una carpeta y con un comando. */
@@ -52,6 +53,10 @@ export class Sidebar {
   private graph: GraphRow[] = [];
   private refreshTimer = 0;
   private ai: AiPanel | null = null;
+  private docker: DockerInfo | null = null;
+  private dockerKey = "";
+  private dockerBusy = new Set<string>();
+  private dockerError = "";
 
   constructor(private host: SidebarHost) {
     try {
@@ -67,6 +72,10 @@ export class Sidebar {
       this.render();
     });
     this.setupResize();
+    void this.refreshDocker();
+    window.setInterval(() => {
+      if (this.mode === "terminal" && this.isVisible() && !document.hidden) void this.refreshDocker();
+    }, 5000);
     void tools.homeDir().then((home) => {
       if (!this.cwd && home) this.setCwd(home);
     });
@@ -141,6 +150,30 @@ export class Sidebar {
     this.render();
   }
 
+  private async refreshDocker(): Promise<void> {
+    const info = await tools.dockerPs().catch(() => null);
+    const key = JSON.stringify(info);
+    if (key === this.dockerKey) return;
+    this.dockerKey = key;
+    this.docker = info;
+    // No redibujar mientras se escribe en un campo del panel.
+    if (!this.el.contains(document.activeElement) || !(document.activeElement instanceof HTMLInputElement)) this.renderTerminal();
+  }
+
+  private async dockerDo(id: string, action: "start" | "stop" | "restart"): Promise<void> {
+    this.dockerBusy.add(id);
+    this.dockerError = "";
+    this.renderTerminal();
+    try {
+      await tools.dockerAction(id, action);
+    } catch (e) {
+      this.dockerError = String(e);
+    }
+    this.dockerBusy.delete(id);
+    this.dockerKey = "";
+    await this.refreshDocker();
+  }
+
   /** Arrastrar el borde derecho cambia el ancho; doble clic vuelve al normal. */
   private setupResize(): void {
     const apply = (w: number) => document.documentElement.style.setProperty("--sidebar-w", `${Math.round(w)}px`);
@@ -149,7 +182,7 @@ export class Sidebar {
     const grip = document.createElement("div");
     grip.className = "sb-grip";
     grip.setAttribute("role", "separator");
-    grip.title = "Arrastra para cambiar el ancho";
+    grip.title = t("Arrastra para cambiar el ancho");
     this.el.after(grip);
     grip.addEventListener("pointerdown", (e) => {
       e.preventDefault();
@@ -188,7 +221,7 @@ export class Sidebar {
   /** La carpeta actual y los proyectos, para elegir dónde trabaja una sesión de IA. */
   folders(): { label: string; path: string }[] {
     const out: { label: string; path: string }[] = [];
-    if (this.cwd) out.push({ label: `${baseName(this.cwd)} (carpeta actual)`, path: this.cwd });
+    if (this.cwd) out.push({ label: t("{name} (carpeta actual)", { name: baseName(this.cwd) }), path: this.cwd });
     for (const p of this.projects) if (p.path !== this.cwd) out.push({ label: p.name, path: p.path });
     return out;
   }
@@ -246,10 +279,12 @@ export class Sidebar {
       const hist = this.historySection();
       if (hist) body.append(hist);
       if (this.hosts.length) body.append(this.sshSection());
+      const docker = this.dockerSection();
+      if (docker) body.append(docker);
     } else {
       if (this.ai) body.append(...this.ai.render());
     }
-    this.el.replaceChildren(h("div", { class: "sb-switch", role: "group", "aria-label": "Modo del panel" }, sw("terminal", "Terminal"), sw("ia", "IA")), body);
+    this.el.replaceChildren(h("div", { class: "sb-switch", role: "group", "aria-label": t("Modo del panel") }, sw("terminal", t("Terminal")), sw("ia", t("IA"))), body);
     body.scrollTop = scroll;
   }
 
@@ -261,9 +296,9 @@ export class Sidebar {
     const list = h("div", { class: "sb-list" });
     for (const p of this.projects) {
       const active = !!this.cwd && (this.cwd === p.path || this.cwd.startsWith(p.path + "/"));
-      const row = h("button", { class: "sb-row" + (active ? " active" : ""), title: `${p.path}\nClic: abrir en una pestaña nueva` },
+      const row = h("button", { class: "sb-row" + (active ? " active" : ""), title: t("{path}\nClic: abrir en una pestaña nueva", { path: p.path }) },
         h("span", { class: "sb-name" }, p.name));
-      const del = h("span", { class: "sb-del", role: "button", "aria-label": `Quitar ${p.name}`, title: "Quitar de la lista" }, "×");
+      const del = h("span", { class: "sb-del", role: "button", "aria-label": t("Quitar {name}", { name: p.name }), title: t("Quitar de la lista") }, "×");
       del.addEventListener("click", (e) => {
         e.stopPropagation();
         this.projects = this.projects.filter((x) => x !== p);
@@ -274,15 +309,15 @@ export class Sidebar {
       row.addEventListener("click", () => this.host.openTab(p.path));
       list.append(row);
     }
-    const add = h("button", { class: "sb-add" }, "+ Agregar proyecto");
+    const add = h("button", { class: "sb-add" }, t("+ Agregar proyecto"));
     add.addEventListener("click", () => void this.addProject());
     list.append(add);
-    return this.section("Proyectos", list);
+    return this.section(t("Proyectos"), list);
   }
 
   private filesSection(): HTMLElement {
-    const title = this.cwd ? `Archivos · ${baseName(this.cwd)}` : "Archivos";
-    if (!this.cwd) return this.section(title, h("p", { class: "sb-muted" }, "Abre una terminal para ver sus archivos."));
+    const title = this.cwd ? t("Archivos · {name}", { name: baseName(this.cwd) }) : t("Archivos");
+    if (!this.cwd) return this.section(title, h("p", { class: "sb-muted" }, t("Abre una terminal para ver sus archivos.")));
     const tree = h("div", { class: "sb-tree mono", role: "tree" });
     const walk = (dir: string, depth: number) => {
       const entries = this.dirs.get(dir);
@@ -292,7 +327,7 @@ export class Sidebar {
         const row = h("button", {
           class: "sb-file" + (e.is_dir ? " dir" : ""),
           style: `padding-left:${8 + depth * 14}px`,
-          title: e.is_dir ? "Clic: abrir o cerrar · Doble clic: ir a la carpeta (cd)" : "Clic: abrir en el editor · ⌥ clic: pegar la ruta en la terminal",
+          title: e.is_dir ? t("Clic: abrir o cerrar · Doble clic: ir a la carpeta (cd)") : t("Clic: abrir en el editor · ⌥ clic: pegar la ruta en la terminal"),
           ...(e.is_dir ? { "aria-expanded": String(open) } : {}),
         }, h("span", { class: "sb-caret", "aria-hidden": "true" }, e.is_dir ? (open ? "▾" : "▸") : ""), e.name);
         if (e.is_dir) {
@@ -306,7 +341,7 @@ export class Sidebar {
       }
     };
     walk(this.cwd, 0);
-    if (!tree.childElementCount) tree.append(h("p", { class: "sb-muted" }, this.dirs.has(this.cwd) ? "Carpeta vacía." : "Cargando…"));
+    if (!tree.childElementCount) tree.append(h("p", { class: "sb-muted" }, this.dirs.has(this.cwd) ? t("Carpeta vacía.") : t("Cargando…")));
     return this.section(title, tree);
   }
 
@@ -315,10 +350,10 @@ export class Sidebar {
     if (!g) return null;
     const sync = [g.ahead ? `↑${g.ahead}` : "", g.behind ? `↓${g.behind}` : ""].filter(Boolean).join(" ");
     const list = h("div", { class: "sb-git mono" });
-    if (!g.files.length) list.append(h("p", { class: "sb-muted" }, "Sin cambios."));
+    if (!g.files.length) list.append(h("p", { class: "sb-muted" }, t("Sin cambios.")));
     for (const f of g.files.slice(0, 40)) {
       const kind = f.status === "??" ? "new" : f.status.includes("D") ? "del" : f.status.includes("U") ? "conf" : "mod";
-      const row = h("button", { class: `sb-gitfile ${kind}`, title: `${STATUS_LABEL[f.status] ?? f.status} · Clic: abrir en el editor · ⌥ clic: pegar la ruta` },
+      const row = h("button", { class: `sb-gitfile ${kind}`, title: t("{status} · Clic: abrir en el editor · ⌥ clic: pegar la ruta", { status: STATUS_LABEL[f.status] ? t(STATUS_LABEL[f.status]) : f.status }) },
         h("span", { class: "sb-gitst" }, f.status), f.path);
       const rel = (f.path.split(" -> ").pop() ?? f.path).replace(/^"|"$/g, "");
       const full = `${(g.root || this.cwd || "").replace(/[\\/]+$/, "")}/${rel}`;
@@ -326,8 +361,8 @@ export class Sidebar {
         ev.altKey || kind === "del" || f.path.endsWith("/") ? this.host.type(shellQuote(f.path) + " ") : this.host.openFile(full));
       list.append(row);
     }
-    if (g.files.length > 40) list.append(h("p", { class: "sb-muted" }, `y ${g.files.length - 40} más…`));
-    return this.section(`Git · ${g.branch || "sin rama"}${sync ? " · " + sync : ""}`, list);
+    if (g.files.length > 40) list.append(h("p", { class: "sb-muted" }, t("y {n} más…", { n: g.files.length - 40 })));
+    return this.section(t("Git · {branch}", { branch: g.branch || t("sin rama") }) + (sync ? " · " + sync : ""), list);
   }
 
   private openFilesSection(): HTMLElement | null {
@@ -335,11 +370,11 @@ export class Sidebar {
     if (!files.length) return null;
     const list = h("div", { class: "sb-list" });
     for (const f of files) {
-      const row = h("button", { class: "sb-row mono", title: f.path }, h("span", { class: "sb-name" }, baseName(f.path)), f.dirty ? h("span", { class: "sb-dot", "aria-label": "sin guardar" }, "●") : null);
+      const row = h("button", { class: "sb-row mono", title: f.path }, h("span", { class: "sb-name" }, baseName(f.path)), f.dirty ? h("span", { class: "sb-dot", "aria-label": t("sin guardar") }, "●") : null);
       row.addEventListener("click", () => this.host.openFile(f.path));
       list.append(row);
     }
-    return this.section("Abiertos en el editor", list);
+    return this.section(t("Abiertos en el editor"), list);
   }
 
   private historySection(): HTMLElement | null {
@@ -376,20 +411,60 @@ export class Sidebar {
       dot.setAttribute("stroke-width", "1.5");
       svg.append(dot);
       const refs = c.refs.filter((r) => r !== "grafted").map((r) => h("span", { class: "sb-ref" + (r.startsWith("HEAD") ? " head" : r.includes("/") ? " remote" : r.startsWith("tag:") ? " tag" : "") }, r.replace(/^HEAD -> /, "")));
-      const row = h("button", { class: "sb-commit", title: `${c.hash.slice(0, 8)} · ${c.author} · ${c.date}\n${c.subject}\nClic: pegar el hash en la terminal` },
+      const row = h("button", { class: "sb-commit", title: `${c.hash.slice(0, 8)} · ${c.author} · ${c.date}\n${c.subject}\n${t("Clic: pegar el hash en la terminal")}` },
         svg as unknown as Node, h("span", { class: "sb-subj" }, ...refs, c.subject));
       row.addEventListener("click", () => this.host.type(c.hash.slice(0, 8) + " "));
       list.append(row);
     });
-    return this.section("Historial", list);
+    return this.section(t("Historial"), list);
+  }
+
+  private dockerSection(): HTMLElement | null {
+    const d = this.docker;
+    if (!d?.installed) return null;
+    const list = h("div", { class: "sb-list" });
+    if (d.error) list.append(h("p", { class: "sb-muted" }, d.error));
+    else if (!d.containers.length) list.append(h("p", { class: "sb-muted" }, t("No hay contenedores.")));
+    let project: string | null = null;
+    for (const c of d.containers.slice(0, 60)) {
+      if (c.project && c.project !== project) list.append(h("div", { class: "dk-project" }, c.project));
+      project = c.project;
+      const running = c.state === "running";
+      const busy = this.dockerBusy.has(c.id);
+      const act = (label: string, title: string, fn: () => void) => {
+        const b = h("span", { class: "dk-act", role: "button", title, "aria-label": `${title} ${c.name}` }, label);
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          fn();
+        });
+        return b;
+      };
+      const actions = h("span", { class: "dk-actions" },
+        running
+          ? act("■", t("Detener"), () => void this.dockerDo(c.id, "stop"))
+          : act("▶", t("Arrancar"), () => void this.dockerDo(c.id, "start")),
+        running ? act("↻", t("Reiniciar"), () => void this.dockerDo(c.id, "restart")) : null,
+        act("≡", t("Ver logs"), () => this.host.openTab(undefined, `docker logs -f --tail 200 ${shellQuote(c.name)}\r`)),
+        running ? act(">_", t("Abrir una terminal dentro"), () => this.host.openTab(undefined, `docker exec -it ${shellQuote(c.name)} sh -c 'command -v bash >/dev/null && exec bash || exec sh'\r`)) : null,
+      );
+      const row = h("div", { class: "sb-row dk-row", title: `${c.image}\n${c.status}${c.ports ? "\n" + c.ports : ""}` },
+        h("span", { class: "ai-dot", "data-status": busy ? "en espera" : running ? "trabajando" : c.state === "paused" ? "en espera" : "cerrada", "aria-hidden": "true" }),
+        h("span", { class: "ai-text" }, h("span", { class: "sb-name mono" }, c.name), h("span", { class: "ai-sub" }, busy ? "…" : `${c.image} · ${c.status}`)),
+        actions,
+      );
+      list.append(row);
+    }
+    if (this.dockerError) list.append(h("p", { class: "sb-muted error" }, this.dockerError));
+    const running = d.containers.filter((c) => c.state === "running").length;
+    return this.section(d.error ? t("Docker") : t("Docker · {running}/{total} activos", { running, total: d.containers.length }), list);
   }
 
   private sshSection(): HTMLElement {
     const list = h("div", { class: "sb-list" });
     for (const host of this.hosts) {
       const saved = this.savedHosts.has(host);
-      const row = h("button", { class: "sb-row mono", title: `Abrir una pestaña con ssh ${host}${saved ? "\nLa contraseña del Llavero se escribe sola" : ""}` }, h("span", { class: "sb-name" }, host));
-      const key = h("span", { class: "sb-key" + (saved ? " saved" : ""), role: "button", "aria-label": `Contraseña de ${host}`, title: saved ? "Contraseña guardada en el Llavero (clic para cambiarla)" : "Guardar contraseña en el Llavero" }, saved ? "🔒" : "🔑");
+      const row = h("button", { class: "sb-row mono", title: t("Abrir una pestaña con ssh {host}", { host }) + (saved ? "\n" + t("La contraseña del Llavero se escribe sola") : "") }, h("span", { class: "sb-name" }, host));
+      const key = h("span", { class: "sb-key" + (saved ? " saved" : ""), role: "button", "aria-label": t("Contraseña de {host}", { host }), title: saved ? t("Contraseña guardada en el Llavero (clic para cambiarla)") : t("Guardar contraseña en el Llavero") }, saved ? "🔒" : "🔑");
       key.addEventListener("click", (e) => {
         e.stopPropagation();
         this.editingHost = this.editingHost === host ? null : host;
@@ -405,10 +480,10 @@ export class Sidebar {
   }
 
   private passwordForm(host: string, saved: boolean): HTMLElement {
-    const input = h("input", { type: "password", placeholder: saved ? "Nueva contraseña" : "Contraseña", autocomplete: "off", "aria-label": `Contraseña de ${host}` });
-    const save = h("button", { class: "sb-btn primary", type: "submit" }, "Guardar");
-    const del = saved ? h("button", { class: "sb-btn", type: "button" }, "Borrar") : null;
-    const note = h("p", { class: "sb-muted" }, "Se guarda en el Llavero de tu Mac. Terminal Morph la escribe cuando ssh la pide.");
+    const input = h("input", { type: "password", placeholder: saved ? t("Nueva contraseña") : t("Contraseña"), autocomplete: "off", "aria-label": t("Contraseña de {host}", { host }) });
+    const save = h("button", { class: "sb-btn primary", type: "submit" }, t("Guardar"));
+    const del = saved ? h("button", { class: "sb-btn", type: "button" }, t("Borrar")) : null;
+    const note = h("p", { class: "sb-muted" }, t("Se guarda en el Llavero de tu Mac. Terminal Morph la escribe cuando ssh la pide."));
     const form = h("form", { class: "sb-pass" }, input, h("div", { class: "sb-pass-btns" }, save, del), note);
     const done = async (p: Promise<void>) => {
       try {

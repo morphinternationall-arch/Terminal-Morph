@@ -1,6 +1,7 @@
 /** Espacio de IA: sesiones de agentes, copias aisladas y revisión de cambios. */
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./backend";
+import { t } from "./i18n";
 import { shellQuote } from "./tools";
 
 export type AgentId = "claude" | "codex" | "otro";
@@ -53,10 +54,10 @@ export function agentCommand(s: Pick<AgentSession, "agent" | "perm" | "command">
 const SESSIONS_KEY = "terminal-morph.ai-sessions.v1";
 const PROMPTS_KEY = "terminal-morph.ai-prompts.v1";
 
-const DEFAULT_PROMPTS: SavedPrompt[] = [
-  { id: "p1", title: "Revisar cambios", text: "Revisa los cambios sin commit de este repo: busca errores, casos que falten y cosas que se puedan simplificar. No edites nada todavía; dame la lista." },
-  { id: "p2", title: "Escribir tests", text: "Escribe tests para el código que cambiamos en esta sesión, córrelos y arregla lo que falle." },
-  { id: "p3", title: "Explicar este error", text: "Te pego un error. Explícame la causa y propón el arreglo más pequeño:\n" },
+const defaultPrompts = (): SavedPrompt[] => [
+  { id: "p1", title: t("Revisar los cambios"), text: t("Revisa los cambios sin commit de este repo: busca errores, casos que falten y cosas que se puedan simplificar. No edites nada todavía; dame la lista.") },
+  { id: "p2", title: t("Escribir tests"), text: t("Escribe tests para el código que cambiamos en esta sesión, córrelos y arregla lo que falle.") },
+  { id: "p3", title: t("Explicar este error"), text: t("Te pego un error. Explícame la causa y propón el arreglo más pequeño:\n") },
 ];
 
 function load<T>(key: string, fallback: T): T {
@@ -71,7 +72,7 @@ function load<T>(key: string, fallback: T): T {
 export const store = {
   sessions: (): AgentSession[] => load(SESSIONS_KEY, [] as AgentSession[]),
   saveSessions: (s: AgentSession[]) => localStorage.setItem(SESSIONS_KEY, JSON.stringify(s)),
-  prompts: (): SavedPrompt[] => load(PROMPTS_KEY, DEFAULT_PROMPTS),
+  prompts: (): SavedPrompt[] => load(PROMPTS_KEY, defaultPrompts()),
   savePrompts: (p: SavedPrompt[]) => localStorage.setItem(PROMPTS_KEY, JSON.stringify(p)),
 };
 

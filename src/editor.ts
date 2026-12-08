@@ -3,6 +3,7 @@
  * se abre un archivo, así la terminal arranca igual de rápido.
  */
 import type { EditorState } from "@codemirror/state";
+import { t } from "./i18n";
 import type { EditorView } from "@codemirror/view";
 import { baseName, tools } from "./tools";
 
@@ -35,7 +36,7 @@ export class Editor {
   constructor(parent: HTMLElement, private host: EditorHost) {
     this.el.id = "editor";
     this.el.hidden = true;
-    this.el.setAttribute("aria-label", "Editor");
+    this.el.setAttribute("aria-label", t("Editor"));
     this.bar.className = "ed-bar";
     this.host_.className = "ed-body";
     this.msg.className = "ed-msg";
@@ -51,6 +52,11 @@ export class Editor {
     return !this.el.hidden;
   }
 
+  /** Vuelve a dibujar la barra (por ejemplo, al cambiar de idioma). */
+  refresh(): void {
+    if (this.files.length) this.renderBar();
+  }
+
   hasFocus(): boolean {
     return this.isVisible() && this.el.contains(document.activeElement);
   }
@@ -63,7 +69,7 @@ export class Editor {
         text = await tools.readFile(path);
       } catch (e) {
         this.show();
-        this.flash(`No se pudo abrir ${baseName(path)}: ${String(e)}`, true);
+        this.flash(t("No se pudo abrir {name}: {e}", { name: baseName(path), e: String(e) }), true);
         return;
       }
       const cm = await this.loadCm();
@@ -94,7 +100,7 @@ export class Editor {
     try {
       await tools.writeFile(f.path, text);
       f.saved = text;
-      this.flash("Guardado");
+      this.flash(t("Guardado"));
     } catch (e) {
       this.flash(String(e), true);
     }
@@ -110,7 +116,7 @@ export class Editor {
     if (f === this.current) this.stash();
     if (this.isDirty(f) && !f.confirmClose) {
       f.confirmClose = true;
-      this.flash(`${baseName(f.path)} tiene cambios sin guardar. Ciérralo otra vez para descartarlos.`, true);
+      this.flash(t("{name} tiene cambios sin guardar. Ciérralo otra vez para descartarlos.", { name: baseName(f.path) }), true);
       this.renderBar();
       return;
     }
@@ -174,8 +180,8 @@ export class Editor {
       x.setAttribute("role", "button");
       const dirty = this.isDirty(f);
       if (!dirty) f.confirmClose = false;
-      x.textContent = f.confirmClose ? "¿descartar?" : dirty ? "●" : "×";
-      x.setAttribute("aria-label", `Cerrar ${baseName(f.path)}`);
+      x.textContent = f.confirmClose ? t("¿descartar?") : dirty ? "●" : "×";
+      x.setAttribute("aria-label", t("Cerrar {name}", { name: baseName(f.path) }));
       x.addEventListener("click", (e) => {
         e.stopPropagation();
         this.close(f);
@@ -189,13 +195,13 @@ export class Editor {
     });
     const save = document.createElement("button");
     save.className = "ed-btn";
-    save.textContent = "Guardar";
-    save.title = "Guardar (⌘S)";
+    save.textContent = t("Guardar");
+    save.title = t("Guardar (⌘S)");
     save.disabled = !this.current || !this.isDirty(this.current);
     save.addEventListener("click", () => void this.save());
     const back = document.createElement("button");
     back.className = "ed-btn";
-    back.textContent = "Volver a la terminal";
+    back.textContent = t("Volver a la terminal");
     back.title = "Esc";
     back.addEventListener("click", () => this.hide());
     const spacer = document.createElement("div");
