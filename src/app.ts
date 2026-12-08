@@ -3,7 +3,10 @@ import { leaf, leaves, neighbor, removePane, splitPane, type Direction, type Lay
 import { Pane } from "./pane";
 import { DEFAULT_SETTINGS, FONT_SIZE, SettingsStore } from "./settings";
 import { SettingsPanel } from "./settings-panel";
+import { agentCommand, ai, newId, store as aiStore, type AgentSession } from "./agents";
+import { AiPanel, type NewSessionDraft, type SessionStatus } from "./ai-panel";
 import { Editor } from "./editor";
+import { Review } from "./review";
 import { Sidebar } from "./sidebar";
 import { tools } from "./tools";
 import { applyUiTheme, THEMES } from "./themes";
@@ -13,6 +16,8 @@ interface Tab {
   root: LayoutNode<Pane>;
   focused: Pane;
   el: HTMLDivElement;
+  /** Si la pestaña es una sesión de IA. */
+  sessionId?: string;
 }
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform) || navigator.userAgent.includes("Mac OS");
@@ -27,6 +32,10 @@ export class App {
   private settingsPanel: SettingsPanel;
   private sidebar: Sidebar;
   private editor: Editor;
+  private review: Review;
+  private aiPanel: AiPanel;
+  private sessions: AgentSession[] = aiStore.sessions();
+  private metricsTicks = 0;
   private metricsText = "";
 
   constructor(private store: SettingsStore) {
@@ -48,6 +57,42 @@ export class App {
       },
       editorFiles: () => this.editor?.openFiles ?? [],
     });
+    this.review = new Review(this.panesHost, {
+      openFile: (path) => {
+        this.review.hide();
+        void this.editor.open(path);
+      },
+      onHide: () => this.tab?.focused.focus(),
+      onChange: () => this.refreshChangeCounts(),
+    });
+    this.aiPanel = new AiPanel(
+      {
+        sessions: () => this.sessions.map((session) => ({ session, status: this.sessionStatus(session), active: this.tab?.sessionId === session.id })),
+        startSession: (d) => this.startSession(d),
+        openSession: (id) => this.openSession(id),
+        reviewSession: (id) => {
+          const s = this.sessions.find((x) => x.id === id);
+          if (s) {
+            this.editor.hide();
+            void this.review.open(s);
+          }
+        },
+        closeSession: (id, rm) => this.closeSession(id, rm),
+        sendText: (text) => {
+          this.editor.hide();
+          this.review.hide();
+          const p = this.tab?.focused;
+          if (p) {
+            p.term.paste(text);
+            p.focus();
+          }
+        },
+        folders: () => this.sidebar.folders(),
+        pickFolder: () => this.sidebar.pickFolder(),
+      },
+      () => this.sidebar.render(),
+    );
+    this.sidebar.setAiPanel(this.aiPanel);
     document.getElementById("toggle-sidebar")!.addEventListener("click", () => this.sidebar.toggle());
     this.startMetrics();
     applyUiTheme(THEMES[store.get().theme]);
@@ -104,11 +149,95 @@ export class App {
     if (i < 0 || i >= this.tabs.length) return;
     this.editor?.hide();
     this.active = i;
+    this.review?.hide();
     this.tabs.forEach((t, j) => t.el.classList.toggle("hidden", j !== i));
     this.renderLayout(this.tabs[i]);
     this.renderTabs();
     this.tabs[i].focused.focus();
     this.sidebar?.setCwd(this.tabs[i].focused.cwd);
+    if (this.sidebar?.isIaMode) {
+      this.sidebar.render();
+      this.refreshChangeCounts();
+    }
+  }
+
+  // ---------- Sesiones de IA ----------
+
+  private saveSessions(): void {
+    aiStore.saveSessions(this.sessions);
+  }
+
+  private sessionStatus(s: AgentSession): SessionStatus {
+    const tab = this.tabs.find((t) => t.sessionId === s.id);
+    if (!tab) return "cerrada";
+    const last = Math.max(...leaves(tab.root).map((p) => p.lastOutput));
+    return Date.now() - last < 2500 ? "trabajando" : "en espera";
+  }
+
+  private async startSession(d: NewSessionDraft): Promise<void> {
+    let worktree;
+    if (d.worktree) {
+      try {
+        worktree = await ai.createWorktree(d.dir, d.name);
+      } catch (e) {
+        const msg = String(e);
+        throw new Error(/not a git repository|no es un repositorio/i.test(msg)
+          ? "Esa carpeta no es un repo de git. Quita la copia aislada o elige un repo."
+          : `No se pudo crear la copia aislada: ${msg}`);
+      }
+    }
+    const s: AgentSession = {
+      id: newId(),
+      name: d.name,
+      agent: d.agent,
+      command: d.agent === "otro" ? d.command?.trim() : undefined,
+      cwd: worktree?.path ?? d.dir,
+      perm: d.perm,
+      worktree,
+      created: Date.now(),
+    };
+    this.sessions.push(s);
+    this.saveSessions();
+    this.openSessionTab(s, d.prompt, false);
+  }
+
+  private openSessionTab(s: AgentSession, prompt: string, resume: boolean): void {
+    this.newTab(s.cwd, agentCommand(s, prompt, resume) + "\r");
+    const tab = this.tab!;
+    tab.sessionId = s.id;
+    this.renderTabs();
+    this.sidebar.render();
+  }
+
+  private openSession(id: string): void {
+    const i = this.tabs.findIndex((t) => t.sessionId === id);
+    if (i >= 0) return this.activate(i);
+    const s = this.sessions.find((x) => x.id === id);
+    if (s) this.openSessionTab(s, "", s.agent !== "otro"); // retoma la conversación anterior
+  }
+
+  private async closeSession(id: string, removeWorktree: boolean): Promise<void> {
+    const s = this.sessions.find((x) => x.id === id);
+    if (!s) return;
+    if (removeWorktree && s.worktree) await ai.removeWorktree(s.worktree);
+    for (let i = this.tabs.length - 1; i >= 0; i--) if (this.tabs[i].sessionId === id) this.closeTab(i);
+    if (this.review.current?.id === id) this.review.hide();
+    this.sessions = this.sessions.filter((x) => x !== s);
+    this.saveSessions();
+    this.sidebar.render();
+  }
+
+  private countsBusy = false;
+  /** Cuántos archivos cambió la sesión activa (para el botón «Revisar cambios»). */
+  private refreshChangeCounts(): void {
+    const id = this.tab?.sessionId;
+    const s = id && this.sessions.find((x) => x.id === id);
+    if (!s || this.countsBusy || !this.sidebar.isIaMode) return;
+    this.countsBusy = true;
+    void ai.changes(s.cwd, s.worktree?.base)
+      .then((c) => this.sidebar.liveUpdate(new Map([[s.id, c.length]])))
+      .catch(() => {})
+      .finally(() => (this.countsBusy = false));
   }
 
   split(dir: SplitDir): void {
@@ -237,7 +366,9 @@ export class App {
       const label = document.createElement("span");
       label.className = "tab-label";
       const n = leaves(t.root).length;
-      label.textContent = t.focused.title + (n > 1 ? ` · ${n}` : "");
+      const session = t.sessionId ? this.sessions.find((x) => x.id === t.sessionId) : undefined;
+      label.textContent = (session ? `✦ ${session.name}` : t.focused.title) + (n > 1 ? ` · ${n}` : "");
+      if (session) btn.classList.add("ai");
       const close = document.createElement("span");
       close.className = "tab-close";
       close.setAttribute("aria-label", "Cerrar pestaña");
@@ -270,6 +401,11 @@ export class App {
 
   private onKey(e: KeyboardEvent): void {
     if (this.settingsPanel.isOpen()) return;
+    if (this.review.isVisible() && e.key === "Escape") {
+      this.review.hide();
+      e.preventDefault();
+      return;
+    }
     if (this.editor.isVisible() && this.onEditorKey(e)) {
       e.preventDefault();
       e.stopPropagation();
@@ -295,6 +431,7 @@ export class App {
       this.moveFocus(({ arrowleft: "left", arrowright: "right", arrowup: "up", arrowdown: "down" } as const)[k as "arrowleft"]);
     } else if (is("t")) this.newTab(tab?.focused.cwd ?? undefined);
     else if (is("b")) this.sidebar.toggle();
+    else if (is("i")) this.sidebar.showMode(this.sidebar.isIaMode ? "terminal" : "ia");
     else if (is("w")) tab && this.closePane(tab.focused);
     else if (is("d")) this.split(e.shiftKey && isMac ? "column" : "row");
     else if (is("e") && !isMac) this.split("column");
@@ -333,6 +470,8 @@ export class App {
   private startMetrics(): void {
     const gb = (b: number) => (b / 1024 ** 3).toFixed(1);
     const tick = async () => {
+      this.sidebar.liveUpdate();
+      if (++this.metricsTicks % 3 === 0) this.refreshChangeCounts();
       const m = await tools.metrics().catch(() => null);
       if (!m) return;
       this.metricsText = `CPU ${Math.round(m.cpu)}%   RAM ${gb(m.mem_used)} / ${gb(m.mem_total)} GB`;

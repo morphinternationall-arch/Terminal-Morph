@@ -1,3 +1,4 @@
+mod agents;
 mod pty;
 mod secrets;
 mod shell_integration;
@@ -26,6 +27,15 @@ pub fn run() {
             secrets::ssh_password_delete,
             secrets::ssh_password_hosts,
             secrets::ssh_password_fill,
+            agents::agents_detect,
+            agents::worktree_create,
+            agents::session_changes,
+            agents::session_file_diff,
+            agents::change_approve,
+            agents::change_reject,
+            agents::worktree_commit,
+            agents::worktree_merge,
+            agents::worktree_remove,
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar Terminal Morph");

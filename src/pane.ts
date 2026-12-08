@@ -32,6 +32,8 @@ export class Pane {
   private sshHost: string | null = null;
   private sshUntil = 0;
   private outTail = "";
+  /** Última vez que el shell imprimió algo (para saber si un agente está trabajando). */
+  lastOutput = 0;
   private decoder = new TextDecoder();
 
   constructor(settings: Settings, private events: PaneEvents) {
@@ -103,6 +105,7 @@ export class Pane {
 
   private onOutput(d: Uint8Array | string): void {
     this.term.write(d);
+    this.lastOutput = Date.now();
     if (!this.sshHost) return;
     if (Date.now() > this.sshUntil) {
       this.sshHost = null;
