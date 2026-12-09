@@ -49,7 +49,7 @@ fn home_dir() -> Option<PathBuf> {
     home_dir_env().map(PathBuf::from)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn pty_spawn(
     app: AppHandle,
     state: State<'_, PtyState>,
@@ -111,7 +111,11 @@ pub fn pty_spawn(
                     }
                 }
             }
-            if let Some(mut s) = sessions.lock().unwrap().remove(&id) {
+            // Se saca la sesión soltando el candado ANTES de esperar al proceso:
+            // así escribir o cerrar otros paneles nunca se queda bloqueado.
+            let session = sessions.lock().unwrap().remove(&id);
+            if let Some(mut s) = session {
+                let _ = s.child.kill();
                 let _ = s.child.wait();
             }
             let _ = app.emit("pty-exit", ExitPayload { id });
@@ -146,12 +150,30 @@ pub fn pty_resize(state: State<'_, PtyState>, id: u32, cols: u16, rows: u16) -> 
         .map_err(|e| e.to_string())
 }
 
+/// Mata el shell y cierra su PTY en un hilo aparte. En Windows (ConPTY) la
+/// salida no termina hasta cerrar la pseudoconsola, y cerrarla puede tardar:
+/// hacerlo en el hilo principal congelaba la app (y no se podía cerrar).
+fn close_session(mut s: Session) {
+    let _ = s.child.kill();
+    std::thread::spawn(move || {
+        let _ = s.child.wait();
+        drop(s); // cierra la pseudoconsola: el hilo lector recibe fin de datos
+    });
+}
+
 #[tauri::command]
 pub fn pty_kill(state: State<'_, PtyState>, id: u32) -> Result<(), String> {
-    // Solo matamos el proceso: el hilo lector ve el fin de la salida,
-    // limpia la sesión y avisa al frontend con `pty-exit`.
-    if let Some(s) = state.sessions.lock().unwrap().get_mut(&id) {
-        let _ = s.child.kill();
+    let session = state.sessions.lock().unwrap().remove(&id);
+    if let Some(s) = session {
+        close_session(s);
     }
     Ok(())
+}
+
+/// Al salir de la app: mata todos los shells sin esperar a que cierren.
+pub fn close_all(state: &PtyState) {
+    let all: Vec<Session> = state.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
+    for s in all {
+        close_session(s);
+    }
 }

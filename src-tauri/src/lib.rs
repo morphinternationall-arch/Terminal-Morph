@@ -1,5 +1,6 @@
 mod agents;
 mod docker;
+mod proc;
 mod pty;
 mod secrets;
 mod shell_integration;
@@ -60,6 +61,12 @@ pub fn run() {
             docker::docker_action,
             set_blur,
         ])
-        .run(tauri::generate_context!())
-        .expect("no se pudo iniciar Terminal Morph");
+        .build(tauri::generate_context!())
+        .expect("no se pudo iniciar Terminal Morph")
+        .run(|app, event| {
+            use tauri::Manager;
+            if let tauri::RunEvent::Exit = event {
+                pty::close_all(&app.state::<pty::PtyState>());
+            }
+        });
 }
