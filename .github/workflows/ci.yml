@@ -133,13 +133,16 @@ jobs:
         with:
           path: instaladores
           merge-multiple: true
-      - name: Crear el Release con los instaladores
+      # Si el Release ya existe (lo creaste en GitHub con esa etiqueta), solo
+      # se le agregan los instaladores; si no, se crea.
+      - name: Subir los instaladores al Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           ls -la instaladores
-          gh release create "$TAG" instaladores/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Terminal Morph $TAG" \
-            --generate-notes
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" instaladores/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" instaladores/* --repo "$GITHUB_REPOSITORY" --title "Terminal Morph $TAG" --generate-notes
+          fi
