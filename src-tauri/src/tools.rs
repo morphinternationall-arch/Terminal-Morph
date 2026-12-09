@@ -2,7 +2,6 @@
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
 use sysinfo::System;
 use tauri::State;
@@ -17,7 +16,7 @@ pub struct Entry {
 const HIDDEN: [&str; 3] = [".git", ".DS_Store", "node_modules"];
 
 /// Lista una carpeta: primero carpetas, luego archivos, en orden alfabético.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_dir(path: String, show_hidden: Option<bool>) -> Result<Vec<Entry>, String> {
     let show_hidden = show_hidden.unwrap_or(false);
     let mut out: Vec<Entry> = std::fs::read_dir(&path)
@@ -87,9 +86,9 @@ pub fn parse_status(out: &str) -> GitStatus {
 }
 
 /// Estado de Git de la carpeta, o `None` si no es un repositorio.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn git_status(path: String) -> Option<GitStatus> {
-    let out = Command::new(git_binary())
+    let out = crate::proc::quiet(git_binary())
         .args(["-C", &path, "status", "--porcelain=v1", "-b", "--untracked-files=normal"])
         .output()
         .ok()?;
@@ -98,7 +97,7 @@ pub fn git_status(path: String) -> Option<GitStatus> {
     }
     let mut st = parse_status(&String::from_utf8_lossy(&out.stdout));
     st.files.truncate(200);
-    if let Ok(o) = Command::new(git_binary()).args(["-C", &path, "rev-parse", "--show-toplevel"]).output() {
+    if let Ok(o) = crate::proc::quiet(git_binary()).args(["-C", &path, "rev-parse", "--show-toplevel"]).output() {
         st.root = String::from_utf8_lossy(&o.stdout).trim().to_string();
     }
     Some(st)
@@ -122,7 +121,7 @@ pub fn parse_ssh_hosts(config: &str) -> Vec<String> {
     hosts
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ssh_hosts() -> Vec<String> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
     home.map(|h| PathBuf::from(h).join(".ssh").join("config"))
@@ -131,7 +130,7 @@ pub fn ssh_hosts() -> Vec<String> {
         .unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn home_dir() -> Option<String> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|h| h.to_string_lossy().into_owned())
 }
@@ -180,12 +179,12 @@ fn gpu_usage() -> Option<f32> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    let out = Command::new("/usr/sbin/ioreg").args(["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"]).output().ok()?;
+    let out = crate::proc::quiet("/usr/sbin/ioreg").args(["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"]).output().ok()?;
     parse_gpu_util(&String::from_utf8_lossy(&out.stdout))
 }
 
 /// CPU, memoria, GPU y red. CPU y red se calculan entre una llamada y la siguiente.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn system_metrics(state: State<'_, Metrics>) -> Option<MetricsSnapshot> {
     let mut guard = state.0.lock().unwrap();
     let now = std::time::Instant::now();
@@ -247,10 +246,10 @@ pub fn parse_log(out: &str) -> Vec<Commit> {
 }
 
 /// Últimos commits de todas las ramas, en orden topológico, para la gráfica.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn git_log(path: String, limit: Option<u32>) -> Vec<Commit> {
     let n = format!("-n{}", limit.unwrap_or(80).min(500));
-    let out = Command::new(git_binary())
+    let out = crate::proc::quiet(git_binary())
         .args(["-C", &path, "log", "--all", "--topo-order", &n, "--date=relative"])
         .arg("--pretty=format:%H%x1f%P%x1f%s%x1f%an%x1f%ad%x1f%D%x1e")
         .output();
@@ -263,7 +262,7 @@ pub fn git_log(path: String, limit: Option<u32>) -> Vec<Commit> {
 const MAX_EDIT: u64 = 2 * 1024 * 1024;
 
 /// Lee un archivo de texto para el editor (máximo 2 MB, sin binarios).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_text_file(path: String) -> Result<String, String> {
     let meta = std::fs::metadata(&path).map_err(|e| format!("no se pudo abrir: {e}"))?;
     if meta.len() > MAX_EDIT {
@@ -277,7 +276,7 @@ pub fn read_text_file(path: String) -> Result<String, String> {
 }
 
 /// Guarda el archivo: escribe a un temporal y lo renombra, para no dejarlo a medias.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_text_file(path: String, content: String) -> Result<(), String> {
     let target = PathBuf::from(&path);
     let dir = target.parent().ok_or("ruta inválida")?;

@@ -1,5 +1,6 @@
 mod agents;
 mod docker;
+mod proc;
 mod pty;
 mod secrets;
 mod shell_integration;

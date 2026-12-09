@@ -49,7 +49,7 @@ fn home_dir() -> Option<PathBuf> {
     home_dir_env().map(PathBuf::from)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn pty_spawn(
     app: AppHandle,
     state: State<'_, PtyState>,

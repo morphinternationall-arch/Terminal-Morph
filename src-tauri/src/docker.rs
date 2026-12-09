@@ -2,7 +2,6 @@
 
 use serde::Serialize;
 use std::path::PathBuf;
-use std::process::Command;
 
 /// El binario de docker. Las apps abiertas desde Finder no ven el PATH del
 /// shell, así que se buscan las rutas de Docker Desktop, OrbStack, Colima y Homebrew.
@@ -85,12 +84,12 @@ pub fn parse_ps(out: &str) -> Vec<Container> {
     list
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn docker_ps() -> DockerInfo {
     let Some(bin) = docker_binary() else {
         return DockerInfo { installed: false, error: None, containers: vec![] };
     };
-    match Command::new(bin).args(["ps", "-a", "--no-trunc", "--format", "{{json .}}"]).output() {
+    match crate::proc::quiet(bin).args(["ps", "-a", "--no-trunc", "--format", "{{json .}}"]).output() {
         Ok(o) if o.status.success() => {
             DockerInfo { installed: true, error: None, containers: parse_ps(&String::from_utf8_lossy(&o.stdout)) }
         }
@@ -108,7 +107,7 @@ pub fn docker_ps() -> DockerInfo {
 }
 
 /// Arranca, detiene, reinicia, pausa o reanuda un contenedor.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn docker_action(id: String, action: String) -> Result<(), String> {
     if !["start", "stop", "restart", "pause", "unpause"].contains(&action.as_str()) {
         return Err(format!("acción no permitida: {action}"));
@@ -117,7 +116,7 @@ pub fn docker_action(id: String, action: String) -> Result<(), String> {
         return Err("contenedor inválido".into());
     }
     let bin = docker_binary().ok_or("docker no está instalado")?;
-    let o = Command::new(bin).args([action.as_str(), id.as_str()]).output().map_err(|e| e.to_string())?;
+    let o = crate::proc::quiet(bin).args([action.as_str(), id.as_str()]).output().map_err(|e| e.to_string())?;
     if o.status.success() {
         Ok(())
     } else {

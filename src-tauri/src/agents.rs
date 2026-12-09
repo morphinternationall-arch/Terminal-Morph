@@ -4,10 +4,10 @@
 use crate::tools::git_binary;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 fn git(dir: &str, args: &[&str]) -> Result<Output, String> {
-    Command::new(git_binary()).arg("-C").arg(dir).args(args).output().map_err(|e| format!("no se pudo correr git: {e}"))
+    crate::proc::quiet(git_binary()).arg("-C").arg(dir).args(args).output().map_err(|e| format!("no se pudo correr git: {e}"))
 }
 
 /// Corre git y devuelve su salida, o el error que imprimió.
@@ -52,7 +52,7 @@ fn find_program(name: &str) -> Option<String> {
         return None;
     }
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let o = Command::new(shell).args(["-lc", &format!("command -v {name}")]).output().ok()?;
+    let o = crate::proc::quiet(shell).args(["-lc", &format!("command -v {name}")]).output().ok()?;
     let p = String::from_utf8_lossy(&o.stdout).lines().last()?.trim().to_string();
     (o.status.success() && p.starts_with('/')).then_some(p)
 }
@@ -64,7 +64,7 @@ pub struct AgentInfo {
 }
 
 /// Qué agentes están instalados (Claude Code y Codex).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn agents_detect() -> Vec<AgentInfo> {
     ["claude", "codex"].iter().map(|id| AgentInfo { id: id.to_string(), path: find_program(id) }).collect()
 }
@@ -101,7 +101,7 @@ pub fn slug(name: &str) -> String {
 
 /// Crea una copia aislada del repo (git worktree) en una rama nueva, junto al
 /// repo, en `.morph-worktrees/<repo>/<sesión>`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn worktree_create(dir: String, name: String) -> Result<Worktree, String> {
     let root = git_ok(&dir, &["rev-parse", "--show-toplevel"])?.trim().to_string();
     let base = git_ok(&root, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string();
@@ -178,7 +178,7 @@ pub fn parse_numstat(out: &str) -> std::collections::HashMap<String, (u32, u32)>
 }
 
 /// Archivos que cambió la sesión respecto al punto de partida.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn session_changes(dir: String, base: Option<String>) -> Result<Vec<Change>, String> {
     let from = compare_point(&dir, base.as_deref());
     let names = git_ok(&dir, &["diff", "--name-status", "-M", &from])?;
@@ -207,7 +207,7 @@ pub fn session_changes(dir: String, base: Option<String>) -> Result<Vec<Change>,
 }
 
 /// Diff unificado de un archivo.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn session_file_diff(dir: String, base: Option<String>, file: String) -> Result<String, String> {
     let from = compare_point(&dir, base.as_deref());
     let tracked = !git_ok(&dir, &["ls-files", "--", &file])?.trim().is_empty();
@@ -220,13 +220,13 @@ pub fn session_file_diff(dir: String, base: Option<String>, file: String) -> Res
 }
 
 /// Aprueba un archivo: lo pasa al índice (queda listo para el commit).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn change_approve(dir: String, file: String) -> Result<(), String> {
     git_ok(&dir, &["add", "-A", "--", &file]).map(|_| ())
 }
 
 /// Rechaza un archivo: lo deja como estaba en el punto de partida (o lo borra si es nuevo).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn change_reject(dir: String, base: Option<String>, file: String) -> Result<(), String> {
     let from = compare_point(&dir, base.as_deref());
     let existed = git(&dir, &["cat-file", "-e", &format!("{from}:{file}")])?.status.success();
@@ -243,7 +243,7 @@ pub fn change_reject(dir: String, base: Option<String>, file: String) -> Result<
 }
 
 /// Guarda lo aprobado como commit en la rama de la copia.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn worktree_commit(dir: String, message: String) -> Result<String, String> {
     let msg = if message.trim().is_empty() { "Cambios aprobados en Terminal Morph" } else { message.trim() };
     git_ok(&dir, &["commit", "-m", msg])?;
@@ -251,7 +251,7 @@ pub fn worktree_commit(dir: String, message: String) -> Result<String, String> {
 }
 
 /// Integra la rama de la copia en la rama base del repo original.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn worktree_merge(root: String, branch: String, base: String) -> Result<(), String> {
     let current = git_ok(&root, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string();
     if current != base {
@@ -272,7 +272,7 @@ pub fn worktree_merge(root: String, branch: String, base: String) -> Result<(), 
 }
 
 /// Borra la copia aislada y su rama.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn worktree_remove(root: String, path: String, branch: String) -> Result<(), String> {
     git_ok(&root, &["worktree", "remove", "--force", &path])?;
     let _ = git(&root, &["branch", "-D", &branch]);
@@ -284,7 +284,7 @@ mod tests {
     use super::*;
 
     fn run(dir: &Path, args: &[&str]) {
-        let o = Command::new(git_binary()).arg("-C").arg(dir).args(args).output().unwrap();
+        let o = crate::proc::quiet(git_binary()).arg("-C").arg(dir).args(args).output().unwrap();
         assert!(o.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&o.stderr));
     }
 
