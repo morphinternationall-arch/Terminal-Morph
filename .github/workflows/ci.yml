@@ -30,8 +30,8 @@ jobs:
     # Linux en GitHub cuesta 1 minuto por minuto y esto tarda menos de uno.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -44,8 +44,8 @@ jobs:
     needs: pruebas
     runs-on: ${{ inputs.runner == 'github' && 'macos-latest' || fromJSON('["self-hosted","macOS"]') }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
@@ -96,7 +96,7 @@ jobs:
         if: always()
         shell: bash
         run: rm -f "$RUNNER_TEMP/AuthKey.p8"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Terminal-Morph-macOS
           path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
@@ -107,15 +107,15 @@ jobs:
     needs: pruebas
     runs-on: ${{ inputs.runner == 'github' && 'windows-latest' || fromJSON('["self-hosted","Windows"]') }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
       - name: Compilar instalador
         run: npx tauri build --bundles nsis
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Terminal-Morph-Windows
           path: src-tauri/target/release/bundle/nsis/*.exe
@@ -129,7 +129,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: instaladores
           merge-multiple: true
