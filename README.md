@@ -12,6 +12,7 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 - **Vista de chat** (Ajustes › Escritura y chat): tus comandos salen a la derecha y las respuestas a la izquierda, en burbujas con colores, código de salida y duración. Abajo queda la zona para escribir. Funciona con zsh y bash; vim, htop y las sesiones de IA se ven a pantalla completa como siempre. Clic en un comando lo vuelve a escribir.
 - **Pestañas que se recuerdan**: al reabrir la app vuelven tus pestañas, divisiones, carpetas y nombres. Las que cierras una por una no vuelven.
 - **Renombrar pestañas** con doble clic (Enter guarda, Esc cancela; vacío vuelve al título del shell).
+- **Ocultar pestañas** (icono "—" al pasar el ratón o ⌘⇧H): la pestaña sale de la barra pero **sigue corriendo** (útil para `caffeinate`, servidores, descargas). Aparece en "Ocultas" del panel lateral con un punto verde si está imprimiendo algo; clic para volver a mostrarla.
 - **Archivar pestañas** (icono al pasar el ratón o ⌘⇧A): se guardan con su nombre, divisiones, carpetas y lo último que mostraba cada panel. Aparecen en "Archivadas" del panel lateral; al reabrir, el texto anterior se ve atenuado arriba del shell nuevo.
 - Enlaces clicables y render por GPU (WebGL).
 - Panel lateral (⌘B o el botón junto al logo) con selector Terminal | IA:
@@ -45,7 +46,8 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 | ⌘⌥ + flechas | Moverse entre paneles |
 | ⌘+ / ⌘− / ⌘0 | Tamaño de letra |
 | ⌘K | Limpiar la terminal (y el chat) |
-| ⌘⇧A | Archivar la pestaña |
+| ⌘⇧A | Archivar la pestaña (cierra sus procesos) |
+| ⌘⇧H | Ocultar la pestaña (sus procesos siguen) |
 | Doble clic en una pestaña | Renombrarla |
 | ⌘B | Mostrar u ocultar el panel lateral |
 | ⌘I | Cambiar el panel lateral entre Terminal e IA |

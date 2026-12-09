@@ -18,6 +18,9 @@ export interface SidebarHost {
   /** Pestañas archivadas, de la más reciente a la más vieja. */
   archived(): readonly ArchivedTab[];
   reopenArchived(id: string): void;
+  /** Pestañas ocultas (siguen corriendo). */
+  stashed(): { index: number; name: string; cwd: string | null; busy: boolean }[];
+  showStashed(index: number): void;
   deleteArchived(id: string): void;
 }
 
@@ -279,6 +282,8 @@ export class Sidebar {
       const open = this.openFilesSection();
       if (open) body.append(open);
       body.append(this.projectsSection());
+      const stashed = this.stashedSection();
+      if (stashed) body.append(stashed);
       const arch = this.archivedSection();
       if (arch) body.append(arch);
       body.append(this.filesSection());
@@ -298,6 +303,22 @@ export class Sidebar {
 
   private section(title: string, ...children: (Node | null)[]): HTMLElement {
     return h("section", { class: "sb-section" }, h("h3", {}, title), ...children);
+  }
+
+  private stashedSection(): HTMLElement | null {
+    const items = this.host.stashed();
+    if (!items.length) return null;
+    const list = h("div", { class: "sb-list" });
+    for (const s of items) {
+      const row = h("button", { class: "sb-row dk-row sb-stashed", title: t("Clic: volver a mostrarla") + (s.cwd ? `\n${s.cwd}` : "") },
+        h("span", { class: "ai-dot", "data-status": s.busy ? "trabajando" : "cerrada", "aria-hidden": "true" }),
+        h("span", { class: "ai-text" },
+          h("span", { class: "sb-name" }, s.name),
+          h("span", { class: "ai-sub" }, s.busy ? t("Corriendo") : (s.cwd ? baseName(s.cwd) : t("En espera")))));
+      row.addEventListener("click", () => this.host.showStashed(s.index));
+      list.append(row);
+    }
+    return this.section(t("Ocultas · {n}", { n: items.length }), list);
   }
 
   private archivedSection(): HTMLElement | null {
