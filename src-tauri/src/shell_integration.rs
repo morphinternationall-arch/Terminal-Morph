@@ -74,9 +74,15 @@ fn pwsh_setup(style: &InputStyle) -> String {
     );
     let sgr = style.sgr();
     if !sgr.is_empty() {
+        // "Default" es también el color con el que PSReadLine borra (escribe
+        // espacios) al usar Retroceso: si llevara subrayado, la raya crecería
+        // y nunca se borraría. Por eso el subrayado va solo en las palabras.
+        let plain = InputStyle { underline: false, ..style.clone() }.sgr();
+        let plain = if plain.is_empty() { "0".to_string() } else { plain };
         s.push_str(&format!(
-            "if (Get-Module -ListAvailable PSReadLine) {{ $c = [char]27 + '[{sgr}m'; \
-             Set-PSReadLineOption -Colors @{{ Default = $c; Command = $c; Parameter = $c; Variable = $c; String = $c; Number = $c }} }}"
+            "if (Get-Module -ListAvailable PSReadLine) {{ $c = [char]27 + '[{sgr}m'; $d = [char]27 + '[{plain}m'; \
+             Set-PSReadLineOption -Colors @{{ Default = $d; Command = $c; Parameter = $c; Variable = $c; String = $c; Number = $c; \
+             Operator = $c; Member = $c; Type = $c; Keyword = $c }} }}"
         ));
     }
     s
@@ -178,6 +184,9 @@ mod tests {
         assert!(!s.contains('"'));
         assert!(s.contains(r"-replace '\\','/'"));
         assert!(s.contains("[36;4m"));
+        // El color con el que se borra no lleva subrayado.
+        assert!(s.contains("$d = [char]27 + '[36m'"));
+        assert!(s.contains("Default = $d"));
     }
 
     #[test]

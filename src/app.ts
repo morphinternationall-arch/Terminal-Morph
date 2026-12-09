@@ -183,12 +183,10 @@ export class App {
       this.saveNow();
       this.quitting = true;
     });
-    void import("@tauri-apps/api/window")
-      .then(({ getCurrentWindow }) => getCurrentWindow().onCloseRequested(() => {
-        this.saveNow();
-        this.quitting = true;
-      }))
-      .catch(() => {});
+    // Ojo: no usar onCloseRequested de Tauri. Ese escucha detiene el cierre
+    // y luego necesita permiso para destruir la ventana; sin él, en Windows
+    // la cruz no cerraba la app. Las pestañas se guardan en cada cambio y en
+    // beforeunload, que basta.
   }
 
   // ---------- Pestañas guardadas ----------
