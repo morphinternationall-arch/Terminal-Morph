@@ -6,8 +6,16 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
+export interface SpawnOptions {
+  cwd?: string;
+  highlight?: boolean;
+  underline?: boolean;
+  inputColor?: string;
+  shell?: string;
+}
+
 export interface PtyBackend {
-  spawn(cols: number, rows: number, onData: (data: Uint8Array | string) => void, opts?: { cwd?: string; highlight?: boolean }): Promise<number>;
+  spawn(cols: number, rows: number, onData: (data: Uint8Array | string) => void, opts?: SpawnOptions): Promise<number>;
   write(id: number, data: string): void;
   resize(id: number, cols: number, rows: number): void;
   kill(id: number): void;
@@ -17,10 +25,19 @@ export interface PtyBackend {
 export const isTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 class TauriBackend implements PtyBackend {
-  async spawn(cols: number, rows: number, onData: (d: Uint8Array | string) => void, opts: { cwd?: string; highlight?: boolean } = {}) {
+  async spawn(cols: number, rows: number, onData: (d: Uint8Array | string) => void, opts: SpawnOptions = {}) {
     const ch = new Channel<ArrayBuffer | number[]>();
     ch.onmessage = (msg) => onData(msg instanceof ArrayBuffer ? new Uint8Array(msg) : Uint8Array.from(msg));
-    return invoke<number>("pty_spawn", { onData: ch, cols, rows, cwd: opts.cwd ?? null, highlight: opts.highlight ?? true });
+    return invoke<number>("pty_spawn", {
+      onData: ch,
+      cols,
+      rows,
+      cwd: opts.cwd ?? null,
+      highlight: opts.highlight ?? true,
+      underline: opts.underline ?? null,
+      inputColor: opts.inputColor ?? null,
+      shell: opts.shell || null,
+    });
   }
   write(id: number, data: string) {
     void invoke("pty_write", { id, data }).catch(() => {});
@@ -39,13 +56,15 @@ class TauriBackend implements PtyBackend {
 /** Shell falso: repite lo que escribes y entiende un par de comandos. */
 class DemoBackend implements PtyBackend {
   private next = 0;
-  private sessions = new Map<number, { out: (d: string) => void; line: string }>();
+  private sessions = new Map<number, { out: (d: string) => void; line: string; sgr: string }>();
   private exitCb: (id: number) => void = () => {};
-  private prompt = "\x1b]7;file://demo/demo\x07\x1b[32m~/demo\x1b[0m \x1b[35m❯\x1b[0m ";
+  private prompt = "\x1b]7;file://demo/demo\x07\x1b]133;A\x07\x1b[32m~/demo\x1b[0m \x1b[35m❯\x1b[0m ";
 
-  async spawn(_c: number, _r: number, onData: (d: string) => void) {
+  async spawn(_c: number, _r: number, onData: (d: string) => void, opts: SpawnOptions = {}) {
     const id = ++this.next;
-    this.sessions.set(id, { out: onData, line: "" });
+    const codes = { red: 31, green: 32, yellow: 33, blue: 34, magenta: 35, cyan: 36, white: 37 } as Record<string, number>;
+    const sgr = [opts.highlight !== false ? String(codes[opts.inputColor ?? "magenta"] ?? 35) : "", opts.underline !== false ? "4" : ""].filter(Boolean).join(";");
+    this.sessions.set(id, { out: onData, line: "", sgr });
     onData(`Terminal Morph · modo demostración (sin shell real)\r\nEscribe \x1b[1mhelp\x1b[0m o \x1b[1mcolors\x1b[0m.\r\n\r\n${this.prompt}`);
     return id;
   }
@@ -54,7 +73,13 @@ class DemoBackend implements PtyBackend {
     if (!s) return;
     for (const ch of data) {
       if (ch === "\r") {
-        s.out("\r\n" + this.run(id, s.line.trim()));
+        const cmd = s.line.trim();
+        if (!cmd) s.out("\r\n");
+        else {
+          const out = this.run(id, cmd);
+          const code = out.startsWith("demo:") ? 127 : 0;
+          s.out(`\r\n\x1b]1717;cmd;${cmd}\x07\x1b]133;C\x07${out}\x1b]133;D;${code}\x07`);
+        }
         s.line = "";
         if (this.sessions.has(id)) s.out(this.prompt);
       } else if (ch === "\x7f") {
@@ -64,7 +89,7 @@ class DemoBackend implements PtyBackend {
         }
       } else if (ch >= " ") {
         s.line += ch;
-        s.out(`\x1b[35m${ch}\x1b[0m`);
+        s.out(s.sgr ? `\x1b[${s.sgr}m${ch}\x1b[0m` : ch);
       }
     }
   }
@@ -74,7 +99,8 @@ class DemoBackend implements PtyBackend {
       this.kill(id);
       return "";
     }
-    if (cmd === "help") return "Comandos: help, colors, exit\r\n";
+    if (cmd === "help") return "Comandos: help, colors, ls, exit\r\n";
+    if (cmd === "ls") return "\x1b[1;34msrc\x1b[0m  package.json  README.md\r\n";
     if (cmd === "colors") {
       let o = "";
       for (let i = 0; i < 8; i++) o += `\x1b[4${i}m   \x1b[0m`;

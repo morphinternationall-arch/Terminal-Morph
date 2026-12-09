@@ -1,6 +1,7 @@
 import type { AiPanel } from "./ai-panel";
-import { t } from "./i18n";
+import { getLang, t } from "./i18n";
 import { layoutGraph, type GraphRow } from "./graph";
+import type { ArchivedTab } from "./archive";
 import { baseName, shellQuote, tools, type Commit, type DockerInfo, type Entry, type GitStatus } from "./tools";
 
 export interface SidebarHost {
@@ -14,6 +15,10 @@ export interface SidebarHost {
   openSsh(host: string, autoPassword: boolean): void;
   /** Archivos abiertos en el editor. */
   editorFiles(): readonly { path: string; dirty: boolean }[];
+  /** Pestañas archivadas, de la más reciente a la más vieja. */
+  archived(): readonly ArchivedTab[];
+  reopenArchived(id: string): void;
+  deleteArchived(id: string): void;
 }
 
 interface Project { name: string; path: string }
@@ -273,7 +278,10 @@ export class Sidebar {
     if (this.mode === "terminal") {
       const open = this.openFilesSection();
       if (open) body.append(open);
-      body.append(this.projectsSection(), this.filesSection());
+      body.append(this.projectsSection());
+      const arch = this.archivedSection();
+      if (arch) body.append(arch);
+      body.append(this.filesSection());
       const git = this.gitSection();
       if (git) body.append(git);
       const hist = this.historySection();
@@ -290,6 +298,30 @@ export class Sidebar {
 
   private section(title: string, ...children: (Node | null)[]): HTMLElement {
     return h("section", { class: "sb-section" }, h("h3", {}, title), ...children);
+  }
+
+  private archivedSection(): HTMLElement | null {
+    const items = this.host.archived();
+    if (!items.length) return null;
+    const list = h("div", { class: "sb-list" });
+    const fmt = new Intl.DateTimeFormat(getLang() === "en" ? "en-US" : "es-MX", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    for (const a of items) {
+      const panes = a.transcripts.length;
+      const preview = (a.transcripts[0] ?? "").split("\n").filter((l) => l.trim()).slice(-6).join("\n");
+      const row = h("button", { class: "sb-row sb-archived", title: t("Clic: reabrir con su historial") + (preview ? `\n\n${preview}` : "") },
+        h("span", { class: "ai-text" },
+          h("span", { class: "sb-name" }, a.name),
+          h("span", { class: "ai-sub" }, fmt.format(a.archivedAt) + (panes > 1 ? " · " + t("{n} paneles", { n: panes }) : ""))));
+      const del = h("span", { class: "sb-del", role: "button", "aria-label": t("Borrar {name}", { name: a.name }), title: t("Borrar del archivo") }, "×");
+      del.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.host.deleteArchived(a.id);
+      });
+      row.append(del);
+      row.addEventListener("click", () => this.host.reopenArchived(a.id));
+      list.append(row);
+    }
+    return this.section(t("Archivadas · {n}", { n: items.length }), list);
   }
 
   private projectsSection(): HTMLElement {

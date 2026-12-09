@@ -3536,7 +3536,7 @@ dependencies = [
 
 [[package]]
 name = "terminal-morph"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "keyring",
  "portable-pty",
@@ -3546,6 +3546,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "window-vibrancy",
 ]
 
 [[package]]

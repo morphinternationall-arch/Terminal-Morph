@@ -17,7 +17,54 @@ const BASH_RC: &str = include_str!("../shell/morph.bash");
 /// Integración para PowerShell: avisa la carpeta actual (OSC 7) en cada
 /// prompt y, si está activo, colorea lo que escribes con PSReadLine. Va en
 /// línea con -Command para no depender de la política de ejecución.
-fn pwsh_setup(highlight: bool) -> String {
+/// Cómo se ve lo que escribe el usuario.
+#[derive(Debug, Clone)]
+pub struct InputStyle {
+    pub highlight: bool,
+    pub underline: bool,
+    /// Nombre de color ANSI: red, green, yellow, blue, magenta, cyan, white.
+    pub color: String,
+}
+
+impl Default for InputStyle {
+    fn default() -> Self {
+        InputStyle { highlight: true, underline: false, color: "magenta".into() }
+    }
+}
+
+impl InputStyle {
+    /// Código SGR (p. ej. "35;4" = magenta subrayado).
+    pub fn sgr(&self) -> String {
+        let mut parts = vec![];
+        if self.highlight {
+            parts.push(
+                match self.color.as_str() {
+                    "red" => "31",
+                    "green" => "32",
+                    "yellow" => "33",
+                    "blue" => "34",
+                    "cyan" => "36",
+                    "white" => "37",
+                    _ => "35",
+                }
+                .to_string(),
+            );
+        }
+        if self.underline {
+            parts.push("4".into());
+        }
+        parts.join(";")
+    }
+
+    fn color_name(&self) -> &str {
+        match self.color.as_str() {
+            c @ ("red" | "green" | "yellow" | "blue" | "cyan" | "white") => c,
+            _ => "magenta",
+        }
+    }
+}
+
+fn pwsh_setup(style: &InputStyle) -> String {
     // Sin comillas dobles: así el argumento sobrevive intacto a la línea de
     // comandos de Windows.
     let mut s = String::from(
@@ -25,11 +72,12 @@ fn pwsh_setup(highlight: bool) -> String {
          function global:prompt { $p = $executionContext.SessionState.Path.CurrentLocation.ProviderPath; \
          ([char]27 + ']7;file://localhost/' + ($p -replace '\\\\','/') + [char]7) + (& $global:__morphPrompt) }; ",
     );
-    if highlight {
-        s.push_str(
-            "if (Get-Module -ListAvailable PSReadLine) { $e = [char]27; \
-             Set-PSReadLineOption -Colors @{ Default = $e + '[35m'; Command = $e + '[95m'; Parameter = $e + '[35m'; Variable = $e + '[35m' } }",
-        );
+    let sgr = style.sgr();
+    if !sgr.is_empty() {
+        s.push_str(&format!(
+            "if (Get-Module -ListAvailable PSReadLine) {{ $c = [char]27 + '[{sgr}m'; \
+             Set-PSReadLineOption -Colors @{{ Default = $c; Command = $c; Parameter = $c; Variable = $c; String = $c; Number = $c }} }}"
+        ));
     }
     s
 }
@@ -75,9 +123,12 @@ fn install(dir: &Path) -> std::io::Result<()> {
 
 /// Arma el comando del shell con la integración de Terminal Morph. Si algo
 /// falla al prepararla, se abre el shell normal.
-pub fn build_command(shell: &str, highlight: bool, data_dir: Option<PathBuf>) -> CommandBuilder {
+pub fn build_command(shell: &str, style: &InputStyle, data_dir: Option<PathBuf>) -> CommandBuilder {
     let mut cmd = CommandBuilder::new(shell);
-    cmd.env("MORPH_HIGHLIGHT", if highlight { "1" } else { "0" });
+    cmd.env("MORPH_HIGHLIGHT", if style.highlight { "1" } else { "0" });
+    cmd.env("MORPH_UNDERLINE", if style.underline { "1" } else { "0" });
+    cmd.env("MORPH_CMD_COLOR", style.color_name());
+    cmd.env("MORPH_CMD_SGR", style.sgr());
     let kind = kind_of(shell);
     let dir = data_dir.map(|d| d.join("shell-integration"));
     let ready = dir.as_deref().map(|d| install(d).is_ok()).unwrap_or(false);
@@ -99,7 +150,7 @@ pub fn build_command(shell: &str, highlight: bool, data_dir: Option<PathBuf>) ->
             cmd.arg("-i");
         }
         (ShellKind::PowerShell, _) => {
-            let setup = pwsh_setup(highlight);
+            let setup = pwsh_setup(style);
             cmd.args(["-NoLogo", "-NoExit", "-Command", &setup]);
         }
         // Shell de login (-l): las apps abiertas desde Finder no heredan el
@@ -123,9 +174,20 @@ mod tests {
 
     #[test]
     fn powershell_sin_comillas_dobles() {
-        let s = pwsh_setup(true);
+        let s = pwsh_setup(&InputStyle { highlight: true, underline: true, color: "cyan".into() });
         assert!(!s.contains('"'));
         assert!(s.contains(r"-replace '\\','/'"));
+        assert!(s.contains("[36;4m"));
+    }
+
+    #[test]
+    fn estilo_de_entrada() {
+        let st = |h, u, c: &str| InputStyle { highlight: h, underline: u, color: c.into() }.sgr();
+        assert_eq!(st(true, false, "magenta"), "35");
+        assert_eq!(st(true, true, "green"), "32;4");
+        assert_eq!(st(false, true, "green"), "4");
+        assert_eq!(st(false, false, "x"), "");
+        assert_eq!(st(true, false, "rojo; rm -rf"), "35");
     }
 
     #[test]

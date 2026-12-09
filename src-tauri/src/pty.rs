@@ -7,7 +7,7 @@
 use portable_pty::{native_pty_system, Child, MasterPty, PtySize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -58,13 +58,23 @@ pub fn pty_spawn(
     rows: u16,
     cwd: Option<String>,
     highlight: Option<bool>,
+    underline: Option<bool>,
+    input_color: Option<String>,
+    shell: Option<String>,
 ) -> Result<u32, String> {
     let pair = native_pty_system()
         .openpty(PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 })
         .map_err(|e| format!("no se pudo abrir el PTY: {e}"))?;
 
     let data_dir = app.path().app_data_dir().ok();
-    let mut cmd = shell_integration::build_command(&default_shell(), highlight.unwrap_or(true), data_dir);
+    let style = shell_integration::InputStyle {
+        highlight: highlight.unwrap_or(true),
+        underline: underline.unwrap_or(false),
+        color: input_color.unwrap_or_else(|| "magenta".into()),
+    };
+    // Shell elegido en Ajustes (si existe), si no el del sistema.
+    let shell = shell.filter(|s| !s.trim().is_empty() && (Path::new(s.trim()).is_file() || !s.contains(['/', '\\']))).map(|s| s.trim().to_string());
+    let mut cmd = shell_integration::build_command(&shell.unwrap_or_else(default_shell), &style, data_dir);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "TerminalMorph");

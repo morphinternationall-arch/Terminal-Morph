@@ -136,11 +136,17 @@ pub fn home_dir() -> Option<String> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|h| h.to_string_lossy().into_owned())
 }
 
-pub struct Metrics(pub Mutex<Option<System>>);
+pub struct MetricsState {
+    sys: Option<System>,
+    nets: Option<sysinfo::Networks>,
+    last: Option<std::time::Instant>,
+}
+
+pub struct Metrics(pub Mutex<MetricsState>);
 
 impl Default for Metrics {
     fn default() -> Self {
-        Metrics(Mutex::new(System::new().ok()))
+        Metrics(Mutex::new(MetricsState { sys: System::new().ok(), nets: sysinfo::Networks::new_with_refreshed_list().ok(), last: None }))
     }
 }
 
@@ -149,16 +155,65 @@ pub struct MetricsSnapshot {
     cpu: f32,
     mem_used: u64,
     mem_total: u64,
+    /// Uso de la GPU en %, si el sistema lo informa (macOS).
+    gpu: Option<f32>,
+    /// Bytes por segundo recibidos y enviados (todas las interfaces).
+    net_rx: u64,
+    net_tx: u64,
 }
 
-/// CPU y memoria. La CPU se calcula entre una llamada y la siguiente.
+/// Lee «Device Utilization %» de la GPU en macOS (no necesita permisos).
+pub fn parse_gpu_util(ioreg: &str) -> Option<f32> {
+    let key = "\"Device Utilization %\"=";
+    let vals: Vec<f32> = ioreg
+        .match_indices(key)
+        .filter_map(|(i, _)| {
+            let rest = &ioreg[i + key.len()..];
+            let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+            rest[..end].parse().ok()
+        })
+        .collect();
+    vals.into_iter().reduce(f32::max)
+}
+
+fn gpu_usage() -> Option<f32> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let out = Command::new("/usr/sbin/ioreg").args(["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"]).output().ok()?;
+    parse_gpu_util(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// CPU, memoria, GPU y red. CPU y red se calculan entre una llamada y la siguiente.
 #[tauri::command]
 pub fn system_metrics(state: State<'_, Metrics>) -> Option<MetricsSnapshot> {
     let mut guard = state.0.lock().unwrap();
-    let sys = guard.as_mut()?;
+    let now = std::time::Instant::now();
+    let secs = guard.last.map(|l| now.duration_since(l).as_secs_f64()).unwrap_or(0.0);
+    guard.last = Some(now);
+    let (mut rx, mut tx) = (0u64, 0u64);
+    if let Some(nets) = guard.nets.as_mut() {
+        nets.refresh(true);
+        for (name, n) in nets.iter() {
+            if name.to_string_lossy().starts_with("lo") {
+                continue;
+            }
+            rx += n.received();
+            tx += n.transmitted();
+        }
+    }
+    let per_sec = |b: u64| if secs > 0.2 { (b as f64 / secs) as u64 } else { 0 };
+    let sys = guard.sys.as_mut()?;
     sys.refresh_cpu_usage();
     sys.refresh_memory();
-    Some(MetricsSnapshot { cpu: sys.global_cpu_usage(), mem_used: sys.used_memory(), mem_total: sys.total_memory() })
+    Some(MetricsSnapshot {
+        cpu: sys.global_cpu_usage(),
+        mem_used: sys.used_memory(),
+        mem_total: sys.total_memory(),
+        gpu: gpu_usage(),
+        net_rx: per_sec(rx),
+        net_tx: per_sec(tx),
+    })
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -257,6 +312,13 @@ mod tests {
     fn lee_hosts_ssh() {
         let cfg = "Host *\n  ForwardAgent no\nHost prod staging\n  HostName 1.2.3.4\nhost dev\n";
         assert_eq!(parse_ssh_hosts(cfg), vec!["prod", "staging", "dev"]);
+    }
+
+    #[test]
+    fn lee_uso_de_gpu() {
+        let out = r#"| |   "PerformanceStatistics" = {"In use system memory"=123,"Device Utilization %"=17,"Renderer Utilization %"=12}"#;
+        assert_eq!(parse_gpu_util(out), Some(17.0));
+        assert_eq!(parse_gpu_util("nada"), None);
     }
 
     #[test]

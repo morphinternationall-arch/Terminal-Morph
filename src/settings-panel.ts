@@ -1,12 +1,33 @@
-import { FONT_SIZE, type CursorStyle, type SettingsStore } from "./settings";
+import {
+  FONT_SIZE, FONT_WEIGHTS, INPUT_COLORS,
+  type BellStyle, type CursorStyle, type FontWeight, type InputColor, type MetricsShown, type Settings, type SettingsStore,
+} from "./settings";
 import { LANGS, t, type Lang } from "./i18n";
-import { THEME_IDS, THEMES } from "./themes";
+import { customFrom, resolveTheme, THEME_IDS, type CustomTheme, type Theme } from "./themes";
 
 const FONTS = ["JetBrains Mono", "SF Mono", "Menlo", "Monaco", "Fira Code", "Cascadia Code"];
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform) || navigator.userAgent.includes("Mac OS");
+
+type Section = "look" | "text" | "input" | "terminal";
+const SECTIONS: { id: Section; label: string }[] = [
+  { id: "look", label: "Apariencia" },
+  { id: "text", label: "Texto" },
+  { id: "input", label: "Escritura y chat" },
+  { id: "terminal", label: "Terminal" },
+];
+
+const COLOR_LABEL: Record<InputColor, string> = {
+  magenta: "Magenta", cyan: "Cian", green: "Verde", yellow: "Amarillo", blue: "Azul", red: "Rojo", white: "Blanco",
+};
+const WEIGHT_LABEL: Record<FontWeight, string> = { "300": "Ligera", normal: "Normal", "500": "Media", "600": "Seminegrita", bold: "Negrita" };
+const ANSI_LABEL = ["Negro", "Rojo", "Verde", "Amarillo", "Azul", "Magenta", "Cian", "Blanco"];
+
+const attr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
 /** Ventana de ajustes (⌘,). Cada cambio se aplica al momento y se guarda. */
 export class SettingsPanel {
   private dialog = document.getElementById("settings") as HTMLDialogElement;
+  private section: Section = "look";
 
   constructor(private store: SettingsStore) {
     this.dialog.addEventListener("close", () => document.querySelector<HTMLElement>(".pane.focused .xterm-helper-textarea")?.focus());
@@ -28,74 +49,229 @@ export class SettingsPanel {
     this.dialog.querySelectorAll<HTMLButtonElement>(".theme-card").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.theme === cur)));
   }
 
+  private themeCard(th: Theme, current: string, custom: boolean): string {
+    const term = th.terminal;
+    const dots = (["red", "green", "yellow", "blue", "magenta", "cyan"] as const).map((k) => `<i style="background:${term[k]}"></i>`).join("");
+    return `<button type="button" class="theme-card" data-theme="${attr(th.id)}" aria-pressed="${th.id === current}">
+      <span class="theme-preview" style="background:${term.background};color:${term.foreground}"><span><span style="color:${th.ui.accent}">❯</span> git status</span><span class="dots">${dots}</span></span>
+      <span class="theme-name">${custom ? attr(th.name) : t(th.name)}${custom ? ` <em>${t("propio")}</em>` : ""}</span></button>`;
+  }
+
+  private lookHtml(s: Settings): string {
+    const cards = THEME_IDS.map((id) => this.themeCard(resolveTheme(id), s.theme, false))
+      .concat(s.customThemes.map((c) => this.themeCard(resolveTheme(c.id, s.customThemes), s.theme, true))).join("");
+    const custom = s.customThemes.find((c) => c.id === s.theme);
+    const color = (key: string, label: string, value: string) =>
+      `<label class="swatch">${t(label)}<input type="color" data-color="${key}" value="${value}"></label>`;
+    const editor = custom
+      ? `<div class="theme-editor">
+          <div class="grid2">
+            <label>${t("Nombre del tema")} <input name="themeName" value="${attr(custom.name)}" maxlength="40"></label>
+            <label>${t("Tipo")}
+              <select name="themeDark"><option value="1" ${custom.dark ? "selected" : ""}>${t("Oscuro")}</option><option value="0" ${custom.dark ? "" : "selected"}>${t("Claro")}</option></select>
+            </label>
+          </div>
+          <div class="swatches">
+            ${color("background", "Fondo", custom.background)}${color("foreground", "Texto", custom.foreground)}
+            ${color("cursor", "Cursor", custom.cursor)}${color("selection", "Selección", custom.selection)}${color("accent", "Acento", custom.accent)}
+          </div>
+          <h4>${t("Colores ANSI (normales y brillantes)")}</h4>
+          <div class="ansi-grid">${custom.ansi.map((v, i) => `<input type="color" data-ansi="${i}" value="${v}" title="${t(ANSI_LABEL[i % 8])}${i >= 8 ? ` · ${t("brillante")}` : ""}" aria-label="${t(ANSI_LABEL[i % 8])}${i >= 8 ? ` ${t("brillante")}` : ""}">`).join("")}</div>
+          <div class="row-btns"><button type="button" class="rv-btn danger" data-act="delete-theme">${t("Eliminar este tema")}</button></div>
+        </div>`
+      : "";
+    const opacityCtl = isMac
+      ? `<label>${t("Opacidad del fondo")} <span class="range"><input name="opacity" type="range" min="0.5" max="1" step="0.05" value="${s.opacity}"><output>${Math.round(s.opacity * 100)}%</output></span></label>
+         <label class="check"><input name="blur" type="checkbox" ${s.blur ? "checked" : ""}> ${t("Desenfocar lo que hay detrás de la ventana")}</label>`
+      : `<p class="hint">${t("La transparencia de la ventana solo está disponible en macOS.")}</p>`;
+    return `
+      <section><h3>${t("Tema")}</h3><div class="theme-grid">${cards}</div>
+        <div class="row-btns"><button type="button" class="rv-btn" data-act="customize">${custom ? t("Duplicar este tema") : t("Personalizar este tema")}</button></div>
+        ${editor}
+      </section>
+      <section class="grid2">
+        ${opacityCtl}
+        <label>${t("Margen horizontal")} <span class="range"><input name="padX" type="range" min="0" max="40" step="1" value="${s.paddingX}"><output>${s.paddingX}px</output></span></label>
+        <label>${t("Margen vertical")} <span class="range"><input name="padY" type="range" min="0" max="40" step="1" value="${s.paddingY}"><output>${s.paddingY}px</output></span></label>
+      </section>`;
+  }
+
+  private textHtml(s: Settings): string {
+    const customFont = !FONTS.includes(s.fontFamily);
+    const weights = (name: string, cur: FontWeight) =>
+      `<select name="${name}">${FONT_WEIGHTS.map((w) => `<option value="${w}" ${w === cur ? "selected" : ""}>${t(WEIGHT_LABEL[w])}</option>`).join("")}</select>`;
+    return `
+      <section class="grid2">
+        <label>${t("Fuente")}
+          <select name="font">${FONTS.map((f) => `<option ${f === s.fontFamily ? "selected" : ""}>${f}</option>`).join("")}<option value="__custom" ${customFont ? "selected" : ""}>${t("Otra…")}</option></select>
+        </label>
+        <label class="custom-font" ${customFont ? "" : "hidden"}>${t("Nombre de la fuente")}
+          <input name="customFont" value="${customFont ? attr(s.fontFamily) : ""}" placeholder="${t("Ej. Berkeley Mono")}">
+        </label>
+        <label>${t("Tamaño")} <input name="size" type="number" min="${FONT_SIZE.min}" max="${FONT_SIZE.max}" value="${s.fontSize}"></label>
+        <label>${t("Grosor")} ${weights("weight", s.fontWeight)}</label>
+        <label>${t("Grosor de la negrita")} ${weights("weightBold", s.fontWeightBold)}</label>
+        <label>${t("Interlineado")} <span class="range"><input name="lh" type="range" min="1" max="1.6" step="0.05" value="${s.lineHeight}"><output>${s.lineHeight.toFixed(2)}</output></span></label>
+        <label>${t("Espacio entre letras")} <span class="range"><input name="ls" type="range" min="-2" max="5" step="0.5" value="${s.letterSpacing}"><output>${s.letterSpacing}px</output></span></label>
+        <label>${t("Contraste mínimo")} <span class="range"><input name="contrast" type="range" min="1" max="7" step="0.5" value="${s.minimumContrast}"><output>${s.minimumContrast === 1 ? t("Sin ajustar") : s.minimumContrast}</output></span></label>
+        <label>${t("Cursor")}
+          <select name="cursor">${(["bar", "block", "underline"] as CursorStyle[]).map((c) => `<option value="${c}" ${c === s.cursorStyle ? "selected" : ""}>${t({ bar: "Barra", block: "Bloque", underline: "Subrayado" }[c])}</option>`).join("")}</select>
+        </label>
+      </section>
+      <section class="checks">
+        <label class="check"><input name="blink" type="checkbox" ${s.cursorBlink ? "checked" : ""}> ${t("Cursor parpadeante")}</label>
+        <label class="check"><input name="bright" type="checkbox" ${s.boldIsBright ? "checked" : ""}> ${t("Mostrar la negrita con colores brillantes")}</label>
+      </section>`;
+  }
+
+  private inputHtml(s: Settings): string {
+    return `
+      <section class="checks">
+        <label class="check"><input name="hl" type="checkbox" ${s.highlightInput ? "checked" : ""}> ${t("Resaltar lo que escribes con otro color")}</label>
+        <label class="check"><input name="ul" type="checkbox" ${s.underlineInput ? "checked" : ""}> ${t("Subrayar lo que escribes")}</label>
+      </section>
+      <section class="grid2">
+        <label>${t("Color de lo que escribes")}
+          <select name="inputColor">${INPUT_COLORS.map((c) => `<option value="${c}" ${c === s.inputColor ? "selected" : ""}>${t(COLOR_LABEL[c])}</option>`).join("")}</select>
+        </label>
+      </section>
+      <p class="hint">${t("El color y el subrayado se aplican a los paneles nuevos.")}</p>
+      <section class="checks">
+        <h3>${t("Vista de chat")}</h3>
+        <label class="check"><input name="chat" type="checkbox" ${s.chatView ? "checked" : ""}> ${t("Mostrar la terminal como un chat: tus comandos a la derecha y las respuestas a la izquierda")}</label>
+        <p class="hint">${t("Funciona con zsh y bash. Los programas de pantalla completa (vim, htop) y las sesiones de IA se ven como siempre. Haz clic en un comando para volver a escribirlo.")}</p>
+      </section>`;
+  }
+
+  private terminalHtml(s: Settings): string {
+    const metric = (k: keyof MetricsShown, label: string) => `<label class="check"><input data-metric="${k}" type="checkbox" ${s.metrics[k] ? "checked" : ""}> ${label}</label>`;
+    return `
+      <section class="grid2">
+        <label>${t("Idioma")}
+          <select name="lang">${LANGS.map((l) => `<option value="${l.id}" ${l.id === s.language ? "selected" : ""}>${l.name}</option>`).join("")}</select>
+        </label>
+        <label>${t("Shell")} <input name="shell" value="${attr(s.shell)}" placeholder="${t("El del sistema (p. ej. /bin/zsh)")}"></label>
+        <label>${t("Historial (líneas)")} <input name="scrollback" type="number" min="1000" max="100000" step="1000" value="${s.scrollback}"></label>
+        <label>${t("Campana")}
+          <select name="bell">${(["visual", "sound", "none"] as BellStyle[]).map((b) => `<option value="${b}" ${b === s.bell ? "selected" : ""}>${t({ visual: "Destello", sound: "Sonido", none: "Ninguna" }[b])}</option>`).join("")}</select>
+        </label>
+      </section>
+      <section class="checks">
+        <label class="check"><input name="meta" type="checkbox" ${s.optionAsMeta ? "checked" : ""}> ${t("Usar Option como Meta (para atajos de shell como Option+B)")}</label>
+        <label class="check"><input name="copySel" type="checkbox" ${s.copyOnSelect ? "checked" : ""}> ${t("Copiar al seleccionar")}</label>
+      </section>
+      <section><h3>${t("Barra inferior")}</h3><div class="checks inline">
+        ${metric("cpu", "CPU")}${metric("gpu", "GPU")}${metric("ram", "RAM")}${metric("net", t("Red"))}
+      </div></section>
+      <p class="hint">${t("Atajos: ⌘T nueva pestaña · ⌘D dividir a la derecha · ⌘⇧D dividir abajo · ⌘W cerrar panel · ⌘⌥ flechas para moverte entre paneles · ⌘+ y ⌘− tamaño de letra")}</p>`;
+  }
+
   private render(): void {
     const s = this.store.get();
-    const custom = !FONTS.includes(s.fontFamily);
-    const themeCards = THEME_IDS.map((id) => {
-      const th = THEMES[id];
-      const dots = (["red", "green", "yellow", "blue", "magenta", "cyan"] as const).map((k) => `<i style="background:${th.terminal[k]}"></i>`).join("");
-      return `<button type="button" class="theme-card" data-theme="${id}" aria-pressed="${id === s.theme}">
-        <span class="theme-preview" style="background:${th.terminal.background};color:${th.terminal.foreground}"><span><span style="color:${th.ui.accent}">❯</span> git status</span><span class="dots">${dots}</span></span>
-        <span class="theme-name">${t(th.name)}</span></button>`;
-    }).join("");
-
+    const body = { look: this.lookHtml, text: this.textHtml, input: this.inputHtml, terminal: this.terminalHtml }[this.section].call(this, s);
     this.dialog.innerHTML = `
       <form method="dialog" class="settings-body">
         <header><h2>${t("Ajustes")}</h2><button class="icon-btn" value="close" aria-label="${t("Cerrar ajustes")}">×</button></header>
-        <section><h3>${t("Tema")}</h3><div class="theme-grid">${themeCards}</div></section>
-        <section class="grid2">
-          <label>${t("Idioma")}
-            <select name="lang">${LANGS.map((l) => `<option value="${l.id}" ${l.id === s.language ? "selected" : ""}>${l.name}</option>`).join("")}</select>
-          </label>
-          <label>${t("Fuente")}
-            <select name="font">${FONTS.map((f) => `<option ${f === s.fontFamily ? "selected" : ""}>${f}</option>`).join("")}<option value="__custom" ${custom ? "selected" : ""}>${t("Otra…")}</option></select>
-          </label>
-          <label class="custom-font" ${custom ? "" : "hidden"}>${t("Nombre de la fuente")}
-            <input name="customFont" value="${custom ? s.fontFamily.replace(/"/g, "&quot;") : ""}" placeholder="${t("Ej. Berkeley Mono")}">
-          </label>
-          <label>${t("Tamaño")} <input name="size" type="number" min="${FONT_SIZE.min}" max="${FONT_SIZE.max}" value="${s.fontSize}"></label>
-          <label>${t("Interlineado")} <span class="range"><input name="lh" type="range" min="1" max="1.6" step="0.05" value="${s.lineHeight}"><output>${s.lineHeight.toFixed(2)}</output></span></label>
-          <label>${t("Cursor")}
-            <select name="cursor">${(["bar", "block", "underline"] as CursorStyle[]).map((c) => `<option value="${c}" ${c === s.cursorStyle ? "selected" : ""}>${t({ bar: "Barra", block: "Bloque", underline: "Subrayado" }[c])}</option>`).join("")}</select>
-          </label>
-          <label>${t("Historial (líneas)")} <input name="scrollback" type="number" min="1000" max="100000" step="1000" value="${s.scrollback}"></label>
-        </section>
-        <section class="checks">
-          <label class="check"><input name="blink" type="checkbox" ${s.cursorBlink ? "checked" : ""}> ${t("Cursor parpadeante")}</label>
-          <label class="check"><input name="hl" type="checkbox" ${s.highlightInput ? "checked" : ""}> ${t("Resaltar en otro color lo que escribes (aplica a paneles nuevos)")}</label>
-          <label class="check"><input name="meta" type="checkbox" ${s.optionAsMeta ? "checked" : ""}> ${t("Usar Option como Meta (para atajos de shell como Option+B)")}</label>
-        </section>
-        <p class="hint">${t("Atajos: ⌘T nueva pestaña · ⌘D dividir a la derecha · ⌘⇧D dividir abajo · ⌘W cerrar panel · ⌘⌥ flechas para moverte entre paneles · ⌘+ y ⌘− tamaño de letra")}</p>
+        <nav class="set-tabs" role="tablist">${SECTIONS.map((x) => `<button type="button" role="tab" data-section="${x.id}" aria-selected="${x.id === this.section}">${t(x.label)}</button>`).join("")}</nav>
+        ${body}
       </form>`;
+    this.bind(this.dialog.querySelector("form")!);
+  }
 
-    const f = this.dialog.querySelector("form")!;
-    const q = <T extends HTMLElement>(n: string) => f.querySelector<T>(`[name="${n}"]`)!;
-    f.querySelectorAll<HTMLButtonElement>(".theme-card").forEach((b) => b.addEventListener("click", () => this.store.update({ theme: b.dataset.theme as never })));
-    q<HTMLSelectElement>("font").addEventListener("change", (e) => {
-      const v = (e.target as HTMLSelectElement).value;
+  private bind(f: HTMLFormElement): void {
+    const s = this.store.get();
+    const on = <T extends HTMLInputElement | HTMLSelectElement>(name: string, ev: string, fn: (el: T) => void) => {
+      const el = f.querySelector<T>(`[name="${name}"]`);
+      el?.addEventListener(ev, () => fn(el));
+    };
+    const range = (name: string, fmt: (v: number) => string, apply: (v: number) => void) =>
+      on<HTMLInputElement>(name, "input", (el) => {
+        const v = Number(el.value);
+        el.parentElement!.querySelector("output")!.textContent = fmt(v);
+        apply(v);
+      });
+
+    f.querySelectorAll<HTMLButtonElement>("[data-section]").forEach((b) => b.addEventListener("click", () => {
+      this.section = b.dataset.section as Section;
+      this.render();
+    }));
+
+    // Apariencia
+    f.querySelectorAll<HTMLButtonElement>(".theme-card").forEach((b) => b.addEventListener("click", () => {
+      this.store.update({ theme: b.dataset.theme! });
+      this.render();
+    }));
+    f.querySelector('[data-act="customize"]')?.addEventListener("click", () => {
+      const base = resolveTheme(s.theme, s.customThemes);
+      const id = `custom-${Date.now().toString(36)}`;
+      const name = t("{name} (mío)", { name: s.customThemes.some((c) => c.id === base.id) ? base.name : t(base.name) });
+      this.store.update({ customThemes: [...s.customThemes, customFrom(base, id, name)], theme: id });
+      this.render();
+    });
+    const editCustom = (patch: Partial<CustomTheme> | ((c: CustomTheme) => Partial<CustomTheme>)) => {
+      const cur = this.store.get();
+      this.store.update({
+        customThemes: cur.customThemes.map((c) => (c.id === cur.theme ? { ...c, ...(typeof patch === "function" ? patch(c) : patch) } : c)),
+      });
+    };
+    f.querySelectorAll<HTMLInputElement>("[data-color]").forEach((el) => el.addEventListener("input", () => editCustom({ [el.dataset.color!]: el.value })));
+    f.querySelectorAll<HTMLInputElement>("[data-ansi]").forEach((el) => el.addEventListener("input", () => editCustom((c) => {
+      const ansi = [...c.ansi];
+      ansi[Number(el.dataset.ansi)] = el.value;
+      return { ansi };
+    })));
+    on<HTMLInputElement>("themeName", "change", (el) => {
+      editCustom({ name: el.value.trim() || t("Mi tema") });
+      this.render();
+    });
+    on<HTMLSelectElement>("themeDark", "change", (el) => editCustom({ dark: el.value === "1" }));
+    f.querySelector('[data-act="delete-theme"]')?.addEventListener("click", () => {
+      const cur = this.store.get();
+      this.store.update({ customThemes: cur.customThemes.filter((c) => c.id !== cur.theme), theme: "noche" });
+      this.render();
+    });
+    range("opacity", (v) => `${Math.round(v * 100)}%`, (v) => this.store.update({ opacity: v }));
+    on<HTMLInputElement>("blur", "change", (el) => this.store.update({ blur: el.checked }));
+    range("padX", (v) => `${v}px`, (v) => this.store.update({ paddingX: v }));
+    range("padY", (v) => `${v}px`, (v) => this.store.update({ paddingY: v }));
+
+    // Texto
+    on<HTMLSelectElement>("font", "change", (el) => {
       const box = f.querySelector<HTMLElement>(".custom-font")!;
-      box.hidden = v !== "__custom";
-      if (v === "__custom") q<HTMLInputElement>("customFont").focus();
-      else this.store.update({ fontFamily: v });
+      box.hidden = el.value !== "__custom";
+      if (el.value === "__custom") f.querySelector<HTMLInputElement>('[name="customFont"]')!.focus();
+      else this.store.update({ fontFamily: el.value });
     });
-    q<HTMLInputElement>("customFont").addEventListener("change", (e) => {
-      const v = (e.target as HTMLInputElement).value.trim();
-      if (v) this.store.update({ fontFamily: v });
-    });
-    q<HTMLInputElement>("size").addEventListener("change", (e) => this.store.update({ fontSize: Number((e.target as HTMLInputElement).value) }));
-    q<HTMLInputElement>("lh").addEventListener("input", (e) => {
-      const v = Number((e.target as HTMLInputElement).value);
-      f.querySelector("output")!.textContent = v.toFixed(2);
-      this.store.update({ lineHeight: v });
-    });
-    q<HTMLSelectElement>("lang").addEventListener("change", (e) => {
-      this.store.update({ language: (e.target as HTMLSelectElement).value as Lang });
+    on<HTMLInputElement>("customFont", "change", (el) => el.value.trim() && this.store.update({ fontFamily: el.value.trim() }));
+    on<HTMLInputElement>("size", "change", (el) => this.store.update({ fontSize: Number(el.value) }));
+    on<HTMLSelectElement>("weight", "change", (el) => this.store.update({ fontWeight: el.value as FontWeight }));
+    on<HTMLSelectElement>("weightBold", "change", (el) => this.store.update({ fontWeightBold: el.value as FontWeight }));
+    range("lh", (v) => v.toFixed(2), (v) => this.store.update({ lineHeight: v }));
+    range("ls", (v) => `${v}px`, (v) => this.store.update({ letterSpacing: v }));
+    range("contrast", (v) => (v === 1 ? t("Sin ajustar") : String(v)), (v) => this.store.update({ minimumContrast: v }));
+    on<HTMLSelectElement>("cursor", "change", (el) => this.store.update({ cursorStyle: el.value as CursorStyle }));
+    on<HTMLInputElement>("blink", "change", (el) => this.store.update({ cursorBlink: el.checked }));
+    on<HTMLInputElement>("bright", "change", (el) => this.store.update({ boldIsBright: el.checked }));
+
+    // Escritura y chat
+    on<HTMLInputElement>("hl", "change", (el) => this.store.update({ highlightInput: el.checked }));
+    on<HTMLInputElement>("ul", "change", (el) => this.store.update({ underlineInput: el.checked }));
+    on<HTMLSelectElement>("inputColor", "change", (el) => this.store.update({ inputColor: el.value as InputColor }));
+    on<HTMLInputElement>("chat", "change", (el) => this.store.update({ chatView: el.checked }));
+
+    // Terminal
+    on<HTMLSelectElement>("lang", "change", (el) => {
+      this.store.update({ language: el.value as Lang });
       this.render(); // los textos de esta ventana cambian de idioma al momento
     });
-    q<HTMLSelectElement>("cursor").addEventListener("change", (e) => this.store.update({ cursorStyle: (e.target as HTMLSelectElement).value as CursorStyle }));
-    q<HTMLInputElement>("scrollback").addEventListener("change", (e) => this.store.update({ scrollback: Number((e.target as HTMLInputElement).value) }));
-    q<HTMLInputElement>("blink").addEventListener("change", (e) => this.store.update({ cursorBlink: (e.target as HTMLInputElement).checked }));
-    q<HTMLInputElement>("hl").addEventListener("change", (e) => this.store.update({ highlightInput: (e.target as HTMLInputElement).checked }));
-    q<HTMLInputElement>("meta").addEventListener("change", (e) => this.store.update({ optionAsMeta: (e.target as HTMLInputElement).checked }));
+    on<HTMLInputElement>("shell", "change", (el) => this.store.update({ shell: el.value.trim() }));
+    on<HTMLInputElement>("scrollback", "change", (el) => this.store.update({ scrollback: Number(el.value) }));
+    on<HTMLSelectElement>("bell", "change", (el) => this.store.update({ bell: el.value as BellStyle }));
+    on<HTMLInputElement>("meta", "change", (el) => this.store.update({ optionAsMeta: el.checked }));
+    on<HTMLInputElement>("copySel", "change", (el) => this.store.update({ copyOnSelect: el.checked }));
+    f.querySelectorAll<HTMLInputElement>("[data-metric]").forEach((el) => el.addEventListener("change", () => {
+      this.store.update({ metrics: { ...this.store.get().metrics, [el.dataset.metric!]: el.checked } });
+    }));
   }
 }
+

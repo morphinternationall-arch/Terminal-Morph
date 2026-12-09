@@ -6,9 +6,13 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 
 - Shell real por panel (zsh o tu `$SHELL`, como shell de login para que cargue tu PATH).
 - Pestañas y paneles divididos a la derecha o abajo, con divisores que se arrastran (doble clic los centra).
-- 4 temas: Morph Noche, Morph Día, Bosque y Tinta.
-- Ajustes de fuente, tamaño, interlineado, cursor, historial y Option como Meta. Se guardan solos.
-- Lo que escribes se ve en otro color que la salida de los comandos (zsh, bash y PowerShell), sin tocar tus archivos de configuración. Se puede apagar en Ajustes.
+- 10 temas (Morph Noche, Morph Día, Bosque, Tinta, Arena, Brasa, Marea, Grafito, Ciruela y Alto contraste) y **editor de temas**: duplica cualquiera y cambia fondo, texto, cursor, selección, acento y los 16 colores ANSI.
+- Personalización a fondo (Ajustes, ⌘,): fuente, tamaño, grosor normal y de negrita, espacio entre letras, interlineado, contraste mínimo, cursor, márgenes, campana (destello, sonido o nada), copiar al seleccionar, shell propio, historial y Option como Meta. En macOS además: **fondo translúcido** y desenfoque detrás de la ventana. Todo se guarda solo.
+- Lo que escribes se ve **subrayado y en otro color** (elige cuál) que la salida de los comandos (zsh, bash y PowerShell), sin tocar tus archivos de configuración.
+- **Vista de chat** (Ajustes › Escritura y chat): tus comandos salen a la derecha y las respuestas a la izquierda, en burbujas con colores, código de salida y duración. Abajo queda la zona para escribir. Funciona con zsh y bash; vim, htop y las sesiones de IA se ven a pantalla completa como siempre. Clic en un comando lo vuelve a escribir.
+- **Pestañas que se recuerdan**: al reabrir la app vuelven tus pestañas, divisiones, carpetas y nombres. Las que cierras una por una no vuelven.
+- **Renombrar pestañas** con doble clic (Enter guarda, Esc cancela; vacío vuelve al título del shell).
+- **Archivar pestañas** (icono al pasar el ratón o ⌘⇧A): se guardan con su nombre, divisiones, carpetas y lo último que mostraba cada panel. Aparecen en "Archivadas" del panel lateral; al reabrir, el texto anterior se ve atenuado arriba del shell nuevo.
 - Enlaces clicables y render por GPU (WebGL).
 - Panel lateral (⌘B o el botón junto al logo) con selector Terminal | IA:
   - **Proyectos**: agrega carpetas y ábrelas en una pestaña nueva con un clic.
@@ -17,7 +21,7 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
   - **SSH**: tus hosts de `~/.ssh/config`, un clic abre la conexión en otra pestaña. Con la llave 🔑 guardas la contraseña en el Llavero de macOS (o el Administrador de credenciales en Windows) y se escribe sola cuando ssh la pide; la contraseña nunca pasa por la interfaz al conectar.
   - El borde derecho del panel se arrastra para cambiar su ancho.
 - Editor de archivos con colores de sintaxis para decenas de lenguajes, varios archivos abiertos, buscar (⌘F) y deshacer. ⌘S guarda, ⌘W cierra el archivo, Esc vuelve a la terminal.
-- CPU y RAM en vivo en la barra inferior.
+- CPU, GPU (macOS), RAM y red (bajada/subida) en vivo en la barra inferior; eliges cuáles en Ajustes › Terminal.
 - **Espacio de IA** (modo IA del panel lateral, ⌘I):
   - **Sesiones** de Claude Code, Codex o cualquier otro comando, cada una en su pestaña (✦). El punto verde indica que está trabajando y el amarillo que espera.
   - **Copia aislada** opcional: la sesión trabaja en un `git worktree` con su propia rama (`morph/<nombre>`), junto al repo en `.morph-worktrees/`, así varias sesiones no se pisan.
@@ -40,7 +44,9 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 | ⌘⇧[ y ⌘⇧], o Ctrl+Tab | Pestaña anterior / siguiente |
 | ⌘⌥ + flechas | Moverse entre paneles |
 | ⌘+ / ⌘− / ⌘0 | Tamaño de letra |
-| ⌘K | Limpiar la terminal |
+| ⌘K | Limpiar la terminal (y el chat) |
+| ⌘⇧A | Archivar la pestaña |
+| Doble clic en una pestaña | Renombrarla |
 | ⌘B | Mostrar u ocultar el panel lateral |
 | ⌘I | Cambiar el panel lateral entre Terminal e IA |
 | ⌘S / ⌘W / Esc | En el editor: guardar / cerrar archivo / volver a la terminal |
@@ -113,7 +119,9 @@ Si faltan los secretos, la app se compila igual pero sin firmar.
 - `src/i18n.ts`: textos en inglés.
 - `src-tauri/src/docker.rs`: panel de Docker.
 - `src/agents.ts`, `src/ai-panel.ts`, `src/review.ts`, `src-tauri/src/agents.rs`: Espacio de IA (sesiones, copias aisladas, revisión de cambios).
-- `src/themes.ts`, `src/settings.ts`, `src/settings-panel.ts`: temas y ajustes.
+- `src/themes.ts`, `src/settings.ts`, `src/settings-panel.ts`: temas, temas propios y ajustes.
+- `src/chat.ts`: vista de chat (lee las marcas OSC 133 / 1717 que pone la integración con el shell en `src-tauri/shell`).
+- `src/workspace.ts`, `src/archive.ts`: pestañas recordadas y archivadas.
 - `npm run dev` abre la interfaz en el navegador con un shell de demostración, útil para probar el diseño.
 
 ## Plan
