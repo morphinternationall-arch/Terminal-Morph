@@ -1,4 +1,4 @@
-import { backend } from "./backend";
+import { backend, isTauri } from "./backend";
 import { leaf, leaves, neighbor, removePane, splitPane, type Direction, type LayoutNode, type SplitDir } from "./layout";
 import { Pane } from "./pane";
 import { DEFAULT_SETTINGS, FONT_SIZE, SettingsStore } from "./settings";
@@ -7,10 +7,14 @@ import { agentCommand, ai, newId, store as aiStore, type AgentSession } from "./
 import { AiPanel, type NewSessionDraft, type SessionStatus } from "./ai-panel";
 import { Editor } from "./editor";
 import { Review } from "./review";
+import { deserialize, serialize, workspaceStore, type SavedTab } from "./workspace";
+import { ArchiveStore } from "./archive";
 import { setLang, t } from "./i18n";
 import { Sidebar } from "./sidebar";
-import { tools } from "./tools";
-import { applyUiTheme, THEMES } from "./themes";
+import { formatMetrics, tools, type Metrics } from "./tools";
+import { applyUiTheme, resolveTheme } from "./themes";
+import { invoke } from "@tauri-apps/api/core";
+import type { Settings } from "./settings";
 
 interface Tab {
   id: number;
@@ -19,6 +23,8 @@ interface Tab {
   el: HTMLDivElement;
   /** Si la pestaña es una sesión de IA. */
   sessionId?: string;
+  /** Nombre que le puso el usuario (si no, se usa el título del shell). */
+  name?: string;
 }
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform) || navigator.userAgent.includes("Mac OS");
@@ -57,6 +63,12 @@ export class App {
         if (auto) pane.watchSshPassword(host);
       },
       editorFiles: () => this.editor?.openFiles ?? [],
+      archived: () => this.archive.list(),
+      reopenArchived: (id) => this.reopenArchived(id),
+      deleteArchived: (id) => {
+        this.archive.remove(id);
+        this.sidebar.render();
+      },
     });
     this.review = new Review(this.panesHost, {
       openFile: (path) => {
@@ -96,7 +108,7 @@ export class App {
     this.sidebar.setAiPanel(this.aiPanel);
     document.getElementById("toggle-sidebar")!.addEventListener("click", () => this.sidebar.toggle());
     this.startMetrics();
-    applyUiTheme(THEMES[store.get().theme]);
+    this.applyLook(store.get());
     setLang(store.get().language);
     this.applyStaticTexts();
     let lang = store.get().language;
@@ -110,12 +122,31 @@ export class App {
         this.editor.refresh();
         if (this.review.isVisible() && this.review.current) void this.review.open(this.review.current);
       }
-      applyUiTheme(THEMES[s.theme]);
+      this.applyLook(s);
       this.allPanes().forEach((p) => p.applySettings(s));
+      if (this.lastMetrics) this.showMetrics(this.lastMetrics);
       this.renderStatus();
     });
 
     document.getElementById("new-tab")!.addEventListener("click", () => this.newTab());
+    // Doble clic en una pestaña: renombrarla. (Se detecta a mano porque el
+    // primer clic vuelve a dibujar las pestañas y el navegador pierde el dblclick.)
+    let last = { id: -1, at: 0 };
+    this.tabbar.addEventListener("mousedown", (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLElement>(".tab");
+      if (!btn || e.button !== 0 || (e.target as HTMLElement).closest(".tab-close, .tab-archive, .tab-rename")) return;
+      const tab = this.tabs[Number(btn.dataset.index)];
+      if (!tab) return;
+      const now = Date.now();
+      if (last.id === tab.id && now - last.at < 450) {
+        last = { id: -1, at: 0 };
+        e.preventDefault();
+        setTimeout(() => {
+          const label = this.tabbar.querySelector<HTMLElement>(`.tab[data-index="${this.tabs.indexOf(tab)}"] .tab-label`);
+          if (label) this.renameTab(tab, label);
+        }, 0);
+      } else last = { id: tab.id, at: now };
+    });
     document.getElementById("open-settings")!.addEventListener("click", () => this.settingsPanel.open());
     window.addEventListener("keydown", (e) => this.onKey(e), { capture: true });
     backend.onExit((id) => {
@@ -140,7 +171,66 @@ export class App {
   }
 
   start(): void {
-    this.newTab();
+    const saved = workspaceStore.load();
+    if (saved) {
+      this.restoring = true;
+      saved.tabs.forEach((t) => this.restoreTab(t));
+      this.restoring = false;
+      this.activate(saved.active);
+    } else this.newTab();
+    // Al salir de la app los shells se cierran: eso no debe borrar las pestañas guardadas.
+    window.addEventListener("beforeunload", () => {
+      this.saveNow();
+      this.quitting = true;
+    });
+    void import("@tauri-apps/api/window")
+      .then(({ getCurrentWindow }) => getCurrentWindow().onCloseRequested(() => {
+        this.saveNow();
+        this.quitting = true;
+      }))
+      .catch(() => {});
+  }
+
+  // ---------- Pestañas guardadas ----------
+
+  private restoring = false;
+  private quitting = false;
+  private saveTimer = 0;
+
+  /** Guarda las pestañas (con un pequeño retraso para juntar cambios seguidos). */
+  saveWorkspace(): void {
+    if (this.restoring || this.quitting) return;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => this.saveNow(), 300);
+  }
+
+  private saveNow(): void {
+    if (this.restoring || this.quitting || !this.tabs.length) return;
+    clearTimeout(this.saveTimer);
+    workspaceStore.save({
+      active: Math.max(0, this.active),
+      tabs: this.tabs.map((t) => this.savedTab(t)),
+    });
+  }
+
+  private restoreTab(saved: SavedTab, transcripts: string[] = []): void {
+    const session = saved.sessionId ? this.sessions.find((x) => x.id === saved.sessionId) : undefined;
+    const starts: { pane: Pane; cwd: string | null; input?: string }[] = [];
+    const root = deserialize(saved.root, (cwd, i) => {
+      const pane = this.createPane();
+      // Una sesión de IA retoma su conversación en el primer panel.
+      const input = session && i === 0 ? agentCommand(session, "", session.agent !== "otro") + "\r" : undefined;
+      starts.push({ pane, cwd: session && i === 0 ? session.cwd : cwd, input });
+      return pane;
+    });
+    const panes = leaves(root);
+    const el = document.createElement("div");
+    el.className = "tab-content hidden";
+    this.panesHost.appendChild(el);
+    const tab: Tab = { id: this.nextTabId++, root, focused: panes[Math.min(saved.focus, panes.length - 1)] ?? panes[0], el, sessionId: session?.id, name: saved.name };
+    this.tabs.push(tab);
+    this.renderLayout(tab);
+    starts.forEach((s, i) => void s.pane.start(s.cwd ?? undefined, s.input, transcripts[i]));
   }
 
   private allPanes(): Pane[] {
@@ -154,7 +244,10 @@ export class App {
   private createPane(): Pane {
     return new Pane(this.store.get(), {
       onFocus: (p) => this.setFocus(p),
-      onCwd: (p) => p === this.tab?.focused && this.sidebar.setCwd(p.cwd),
+      onCwd: (p) => {
+        if (p === this.tab?.focused) this.sidebar.setCwd(p.cwd);
+        this.saveWorkspace();
+      },
       onTitle: () => this.renderTabs(),
       onExit: (p) => this.closePane(p),
     });
@@ -169,6 +262,7 @@ export class App {
     this.tabs.push(tab);
     this.activate(this.tabs.length - 1);
     void pane.start(cwd, input).then(() => pane.focus());
+    this.saveWorkspace();
     return pane;
   }
 
@@ -181,6 +275,7 @@ export class App {
     this.renderLayout(this.tabs[i]);
     this.renderTabs();
     this.tabs[i].focused.focus();
+    this.saveWorkspace();
     this.sidebar?.setCwd(this.tabs[i].focused.cwd);
     if (this.sidebar?.isIaMode) {
       this.sidebar.render();
@@ -304,6 +399,7 @@ export class App {
     const [tab] = this.tabs.splice(i, 1);
     leaves(tab.root).forEach((p) => p.dispose());
     tab.el.remove();
+    this.saveWorkspace();
     if (this.tabs.length === 0) {
       this.active = -1;
       this.newTab();
@@ -320,6 +416,7 @@ export class App {
     leaves(tab.root).forEach((x) => x.el.classList.toggle("focused", x === p));
     this.renderTabs();
     if (tab === this.tab) this.sidebar.setCwd(p.cwd);
+    this.saveWorkspace();
   }
 
   private moveFocus(dir: Direction): void {
@@ -364,6 +461,7 @@ export class App {
           divider.removeEventListener("pointermove", move);
           divider.removeEventListener("pointerup", up);
           document.body.classList.remove("resizing-col", "resizing-row");
+          this.saveWorkspace();
         };
         divider.addEventListener("pointermove", move);
         divider.addEventListener("pointerup", up);
@@ -382,20 +480,97 @@ export class App {
       p.el.classList.toggle("focused", p === tab.focused);
       p.scheduleFit();
     });
+    this.saveWorkspace();
+  }
+
+  /** Cambia el nombre de una pestaña en su lugar; vacío = volver al título del shell. */
+  private renameTab(tab: Tab, label: HTMLElement): void {
+    const input = document.createElement("input");
+    input.className = "tab-rename";
+    input.value = tab.name ?? label.textContent?.replace(/ · \d+$/, "") ?? "";
+    input.maxLength = 60;
+    input.setAttribute("aria-label", t("Nombre de la pestaña"));
+    let done = false;
+    this.renaming = true;
+    const finish = (save: boolean) => {
+      if (done) return;
+      done = true;
+      this.renaming = false;
+      if (save) tab.name = input.value.trim() || undefined;
+      this.renderTabs();
+      this.saveWorkspace();
+      tab.focused.focus();
+    };
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") finish(true);
+      else if (e.key === "Escape") finish(false);
+    });
+    // La pestaña es un botón: que Espacio escriba un espacio en vez de "pulsarlo".
+    input.addEventListener("keyup", (e) => {
+      e.stopPropagation();
+      if (e.key === " ") e.preventDefault();
+    });
+    input.addEventListener("blur", () => finish(true));
+    input.addEventListener("click", (e) => e.stopPropagation());
+    label.replaceWith(input);
+    input.focus();
+    input.select();
+  }
+
+  private renaming = false;
+  private archive = new ArchiveStore();
+
+  private savedTab(tab: Tab): SavedTab {
+    return {
+      root: serialize(tab.root, (p) => p.cwd),
+      focus: Math.max(0, leaves(tab.root).indexOf(tab.focused)),
+      sessionId: tab.sessionId,
+      name: tab.name,
+    };
+  }
+
+  /** Guarda la pestaña (con lo que muestra) en "Archivadas" y la cierra. */
+  archiveTab(i: number): void {
+    const tab = this.tabs[i];
+    if (!tab) return;
+    const session = tab.sessionId ? this.sessions.find((x) => x.id === tab.sessionId) : undefined;
+    const name = tab.name ?? (session ? `✦ ${session.name}` : tab.focused.title);
+    this.archive.add({
+      id: newId(),
+      name,
+      archivedAt: Date.now(),
+      tab: this.savedTab(tab),
+      transcripts: leaves(tab.root).map((p) => p.snapshot()),
+    });
+    this.closeTab(i);
+    this.sidebar.render();
+  }
+
+  /** Vuelve a abrir una pestaña archivada, con su texto anterior atenuado. */
+  private reopenArchived(id: string): void {
+    const item = this.archive.take(id);
+    if (!item) return;
+    this.restoreTab({ ...item.tab, name: item.tab.name ?? item.name }, item.transcripts);
+    this.activate(this.tabs.length - 1);
+    this.sidebar.render();
+    this.saveWorkspace();
   }
 
   private renderTabs(): void {
+    if (this.renaming) return; // no borrar el cuadro de texto mientras se escribe el nombre
     const frag = document.createDocumentFragment();
     this.tabs.forEach((tab, i) => {
       const t_ = tab;
       const btn = document.createElement("button");
       btn.className = "tab" + (i === this.active ? " active" : "");
-      btn.title = t_.focused.title;
       const label = document.createElement("span");
       label.className = "tab-label";
       const n = leaves(t_.root).length;
       const session = t_.sessionId ? this.sessions.find((x) => x.id === t_.sessionId) : undefined;
-      label.textContent = (session ? `✦ ${session.name}` : t_.focused.title) + (n > 1 ? ` · ${n}` : "");
+      label.textContent = (t_.name ?? (session ? `✦ ${session.name}` : t_.focused.title)) + (n > 1 ? ` · ${n}` : "");
+      btn.title = t_.name ? `${t_.name} — ${t_.focused.title}\n${t("Doble clic para renombrar")}` : `${t_.focused.title}\n${t("Doble clic para renombrar")}`;
+      btn.dataset.index = String(i);
       if (session) btn.classList.add("ai");
       const close = document.createElement("span");
       close.className = "tab-close";
@@ -405,7 +580,17 @@ export class App {
         e.stopPropagation();
         this.closeTab(i);
       });
-      btn.append(label, close);
+      const arch = document.createElement("span");
+      arch.className = "tab-archive";
+      arch.setAttribute("role", "button");
+      arch.setAttribute("aria-label", t("Archivar pestaña"));
+      arch.title = t("Archivar pestaña (la puedes reabrir desde el panel lateral)");
+      arch.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg>';
+      arch.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.archiveTab(i);
+      });
+      btn.append(label, arch, close);
       btn.addEventListener("click", () => this.activate(i));
       btn.addEventListener("auxclick", (e) => e.button === 1 && this.closeTab(i));
       frag.appendChild(btn);
@@ -418,7 +603,7 @@ export class App {
     const s = this.store.get();
     const m = isMac ? "⌘" : "Ctrl+Shift+";
     const left = document.createElement("span");
-    left.textContent = `${t(THEMES[s.theme].name)} · ${s.fontFamily} ${s.fontSize}px   ·   ${t("{m}T pestaña  {m}D dividir  {m}B panel  {m}, ajustes", { m })}`;
+    left.textContent = `${t(resolveTheme(s.theme, s.customThemes).name)} · ${s.fontFamily} ${s.fontSize}px   ·   ${t("{m}T pestaña  {m}D dividir  {m}B panel  {m}, ajustes", { m })}`;
     const right = document.createElement("span");
     right.className = "metrics";
     right.textContent = this.metricsText;
@@ -460,6 +645,7 @@ export class App {
     } else if (is("t")) this.newTab(tab?.focused.cwd ?? undefined);
     else if (is("b")) this.sidebar.toggle();
     else if (is("i")) this.sidebar.showMode(this.sidebar.isIaMode ? "terminal" : "ia");
+    else if (is("a") && e.shiftKey) this.archiveTab(this.active);
     else if (is("w")) tab && this.closePane(tab.focused);
     else if (is("d")) this.split(e.shiftKey && isMac ? "column" : "row");
     else if (is("e") && !isMac) this.split("column");
@@ -470,7 +656,7 @@ export class App {
     else if (k === "," || e.code === "Comma") this.settingsPanel.open();
     else if (k === "=" || k === "+" || e.code === "Equal" || e.code === "NumpadAdd") this.bumpFont(1);
     else if (k === "-" || e.code === "Minus" || e.code === "NumpadSubtract") this.bumpFont(-1);
-    else if (is("k")) tab?.focused.term.clear();
+    else if (is("k")) tab?.focused.clear();
     else if (is("c") && tab?.focused.term.hasSelection()) void navigator.clipboard.writeText(tab.focused.term.getSelection());
     else handled = false; // ⌘V y demás siguen su camino normal
     if (handled) {
@@ -494,17 +680,34 @@ export class App {
     if (this.tabs.length) this.activate((this.active + delta + this.tabs.length) % this.tabs.length);
   }
 
-  /** CPU y RAM en la barra inferior, cada 2 segundos. */
+  private lastMetrics: Metrics | null = null;
+  private blurOn: boolean | null = null;
+
+  /** Colores de la interfaz, transparencia y desenfoque (macOS). */
+  private applyLook(s: Settings): void {
+    const opacity = isMac ? s.opacity : 1;
+    applyUiTheme(resolveTheme(s.theme, s.customThemes), opacity);
+    const blur = isMac && opacity < 1 && s.blur;
+    if (isTauri() && isMac && blur !== this.blurOn) {
+      this.blurOn = blur;
+      void invoke("set_blur", { on: blur }).catch(() => {});
+    }
+  }
+
+  private showMetrics(m: Metrics): void {
+    this.lastMetrics = m;
+    this.metricsText = formatMetrics(m, this.store.get().metrics);
+    const el = this.status.querySelector(".metrics");
+    if (el) el.textContent = this.metricsText;
+  }
+
+  /** CPU, GPU, RAM y red en la barra inferior, cada 2 segundos. */
   private startMetrics(): void {
-    const gb = (b: number) => (b / 1024 ** 3).toFixed(1);
     const tick = async () => {
       this.sidebar.liveUpdate();
       if (++this.metricsTicks % 3 === 0) this.refreshChangeCounts();
       const m = await tools.metrics().catch(() => null);
-      if (!m) return;
-      this.metricsText = `CPU ${Math.round(m.cpu)}%   RAM ${gb(m.mem_used)} / ${gb(m.mem_total)} GB`;
-      const el = this.status.querySelector(".metrics");
-      if (el) el.textContent = this.metricsText;
+      if (m) this.showMetrics(m);
     };
     void tick();
     window.setInterval(() => void tick(), 2000);

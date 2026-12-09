@@ -4,8 +4,9 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { backend } from "./backend";
+import { ChatLog } from "./chat";
 import { fontStack, type Settings } from "./settings";
-import { THEMES } from "./themes";
+import { resolveTheme, terminalTheme } from "./themes";
 import { isPasswordPrompt, parseOsc7, tools } from "./tools";
 
 export interface PaneEvents {
@@ -15,10 +16,37 @@ export interface PaneEvents {
   onExit(p: Pane): void;
 }
 
+let audio: AudioContext | null = null;
+
+/** Un "ding" corto, sin archivos de sonido. */
+function playBell(): void {
+  try {
+    audio ??= new AudioContext();
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.frequency.value = 880;
+    gain.gain.setValueAtTime(0.08, audio.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.18);
+    osc.connect(gain).connect(audio.destination);
+    osc.start();
+    osc.stop(audio.currentTime + 0.2);
+  } catch {
+    /* sin audio */
+  }
+}
+
 /** Un panel: una terminal xterm.js conectada a un shell propio. */
 export class Pane {
   readonly el = document.createElement("div");
+  /** Contenedor de xterm (la zona de escritura en la vista de chat). */
+  private host = document.createElement("div");
   readonly term: Terminal;
+  private chat: ChatLog;
+  /** Vista de chat permitida (no en las sesiones de IA, que tienen su propia interfaz). */
+  chatAllowed = true;
+  /** El shell emite las marcas de inicio y fin de comando (zsh y bash). */
+  private marks = false;
+  private settings: Settings;
   title = "shell";
   /** Carpeta actual, según avisa el shell (OSC 7) en cada prompt. */
   cwd: string | null = null;
@@ -28,7 +56,7 @@ export class Pane {
   private resizeObs = new ResizeObserver(() => this.scheduleFit());
   private fitQueued = false;
   private disposed = false;
-  private highlight: boolean;
+
   /** Host cuya contraseña del Llavero se escribirá cuando ssh la pida. */
   private sshHost: string | null = null;
   private sshUntil = 0;
@@ -39,20 +67,21 @@ export class Pane {
 
   constructor(settings: Settings, private events: PaneEvents) {
     this.el.className = "pane";
-    this.highlight = settings.highlightInput;
+    this.host.className = "term-host";
+    this.settings = settings;
     this.term = new Terminal({
       allowProposedApi: true,
-      macOptionIsMeta: settings.optionAsMeta,
+      allowTransparency: true,
       macOptionClickForcesSelection: true,
-      scrollback: settings.scrollback,
-      fontFamily: fontStack(settings.fontFamily),
-      fontSize: settings.fontSize,
-      lineHeight: settings.lineHeight,
-      cursorStyle: settings.cursorStyle,
-      cursorBlink: settings.cursorBlink,
-      theme: THEMES[settings.theme].terminal,
-      drawBoldTextInBrightColors: true,
+      ...Pane.termOptions(settings),
     });
+    this.chat = new ChatLog(this.term, (cmd) => this.rerun(cmd), (running) => this.el.classList.toggle("running", running));
+    this.el.append(this.chat.el, this.host);
+    // Un clic en el chat (sin seleccionar texto) vuelve a la zona de escritura.
+    this.chat.el.addEventListener("mouseup", (e) => {
+      if (!(e.target as HTMLElement).closest("button") && !window.getSelection()?.toString()) this.focus();
+    });
+    this.applyLayoutVars(settings);
     this.term.loadAddon(this.fitAddon);
     this.term.loadAddon(new WebLinksAddon());
     this.term.onTitleChange((t) => {
@@ -67,6 +96,29 @@ export class Pane {
       }
       return true;
     });
+    // Marcas de inicio/fin de comando para la vista de chat.
+    this.term.parser.registerOscHandler(133, (data) => {
+      const [kind, arg] = data.split(";");
+      if (kind === "A") {
+        this.marks = true;
+        this.el.classList.toggle("chat", this.chatActive());
+        this.chat.prompt(this.chatActive());
+      } else if (kind === "C") this.chat.begin(this.chatActive());
+      else if (kind === "D") this.chat.finish(arg === undefined || arg === "" ? null : Number(arg) || 0);
+      return true;
+    });
+    this.term.parser.registerOscHandler(1717, (data) => {
+      if (data.startsWith("cmd;")) this.chat.setCommand(data.slice(4));
+      return true;
+    });
+    this.term.buffer.onBufferChange((b) => {
+      this.el.classList.toggle("alt", b.type === "alternate");
+      this.scheduleFit();
+    });
+    this.term.onBell(() => this.bell());
+    this.term.onSelectionChange(() => {
+      if (this.settings.copyOnSelect && this.term.hasSelection()) void navigator.clipboard?.writeText(this.term.getSelection()).catch(() => {});
+    });
     this.term.onData((d) => this.ptyId !== null && backend.write(this.ptyId, d));
     this.term.onBinary((d) => this.ptyId !== null && backend.write(this.ptyId, d));
     this.term.onResize(({ cols, rows }) => this.ptyId !== null && backend.resize(this.ptyId, cols, rows));
@@ -75,10 +127,11 @@ export class Pane {
   }
 
   /** Abre la terminal y arranca el shell. El panel ya debe estar en la página. */
-  async start(cwd?: string, initialInput?: string): Promise<void> {
+  async start(cwd?: string, initialInput?: string, history?: string): Promise<void> {
     if (this.opened) return;
     this.opened = true;
-    this.term.open(this.el);
+    if (initialInput) this.chatAllowed = false; // sesión de IA u otro programa que arranca solo
+    this.term.open(this.host);
     try {
       const webgl = new WebglAddon();
       webgl.onContextLoss(() => webgl.dispose());
@@ -86,10 +139,20 @@ export class Pane {
     } catch {
       /* sin WebGL: xterm usa su renderizador DOM */
     }
-    this.resizeObs.observe(this.el);
+    this.resizeObs.observe(this.host);
     this.fit();
+    if (history) {
+      // Lo que había en la pestaña archivada, atenuado, antes del shell nuevo.
+      this.term.write(`\x1b[2m${history.replace(/[\x00-\x09\x0b-\x1f\x7f\x9b]/g, "").replace(/\n/g, "\r\n")}\x1b[0m\r\n\x1b[2m── ${t("reabierta")} ──\x1b[0m\r\n`);
+    }
     try {
-      this.ptyId = await backend.spawn(this.term.cols, this.term.rows, (d) => this.onOutput(d), { cwd: cwd ?? undefined, highlight: this.highlight });
+      this.ptyId = await backend.spawn(this.term.cols, this.term.rows, (d) => this.onOutput(d), {
+        cwd: cwd ?? undefined,
+        highlight: this.settings.highlightInput,
+        underline: this.settings.underlineInput,
+        inputColor: this.settings.inputColor,
+        shell: this.settings.shell || undefined,
+      });
       if (this.disposed) backend.kill(this.ptyId);
       else if (initialInput) backend.write(this.ptyId, initialInput);
     } catch (e) {
@@ -121,17 +184,77 @@ export class Pane {
     }
   }
 
+  /** Opciones de xterm que salen de los ajustes. */
+  static termOptions(s: Settings) {
+    return {
+      macOptionIsMeta: s.optionAsMeta,
+      scrollback: s.scrollback,
+      fontFamily: fontStack(s.fontFamily),
+      fontSize: s.fontSize,
+      fontWeight: s.fontWeight,
+      fontWeightBold: s.fontWeightBold,
+      letterSpacing: s.letterSpacing,
+      lineHeight: s.lineHeight,
+      cursorStyle: s.cursorStyle,
+      cursorBlink: s.cursorBlink,
+      drawBoldTextInBrightColors: s.boldIsBright,
+      minimumContrastRatio: s.minimumContrast,
+      theme: terminalTheme(resolveTheme(s.theme, s.customThemes), s.opacity),
+    } as const;
+  }
+
   applySettings(s: Settings): void {
-    const o = this.term.options;
-    o.fontFamily = fontStack(s.fontFamily);
-    o.fontSize = s.fontSize;
-    o.lineHeight = s.lineHeight;
-    o.cursorStyle = s.cursorStyle;
-    o.cursorBlink = s.cursorBlink;
-    o.macOptionIsMeta = s.optionAsMeta;
-    o.scrollback = s.scrollback;
-    o.theme = THEMES[s.theme].terminal;
+    this.settings = s;
+    Object.assign(this.term.options, Pane.termOptions(s));
+    this.applyLayoutVars(s);
+    if (this.marks) this.el.classList.toggle("chat", this.chatActive());
     this.scheduleFit();
+  }
+
+  private applyLayoutVars(s: Settings): void {
+    this.el.style.setProperty("--pad-x", `${s.paddingX}px`);
+    this.el.style.setProperty("--pad-y", `${s.paddingY}px`);
+    this.el.style.setProperty("--composer-min", `${Math.round(s.fontSize * s.lineHeight * 6 + s.paddingY * 2)}px`);
+  }
+
+  private chatActive(): boolean {
+    return this.settings.chatView && this.chatAllowed && this.marks;
+  }
+
+  /** Vuelve a escribir un comando del chat en el prompt (sin ejecutarlo). */
+  private rerun(cmd: string): void {
+    // Ctrl+U borra lo que hubiera escrito antes.
+    this.input("\x15" + cmd);
+  }
+
+  /** Texto del panel (burbujas del chat y pantalla) para archivarlo. */
+  snapshot(): string {
+    const buf = this.term.buffer.normal;
+    const lines: string[] = [];
+    for (let y = 0; y < buf.length; y++) {
+      const line = buf.getLine(y);
+      if (!line) continue;
+      const text = line.translateToString(true);
+      if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
+      else lines.push(text);
+    }
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    while (lines.length && !lines[0].trim()) lines.shift();
+    return [this.chat.text(), lines.join("\n")].filter(Boolean).join("\n");
+  }
+
+  /** Borra la pantalla y, en la vista de chat, también las burbujas. */
+  clear(): void {
+    this.term.clear();
+    this.chat.clear();
+  }
+
+  private bell(): void {
+    if (this.settings.bell === "visual") {
+      this.el.classList.remove("bell");
+      void this.el.offsetWidth; // reinicia la animación
+      this.el.classList.add("bell");
+    } else if (this.settings.bell === "sound") playBell();
   }
 
   /** Escribe en el shell como si lo tecleara el usuario. */
@@ -145,7 +268,7 @@ export class Pane {
   }
 
   fit(): void {
-    if (!this.opened || this.disposed || this.el.clientWidth === 0 || this.el.clientHeight === 0) return;
+    if (!this.opened || this.disposed || this.host.clientWidth === 0 || this.host.clientHeight === 0) return;
     try {
       this.fitAddon.fit();
     } catch {

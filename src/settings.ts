@@ -1,7 +1,13 @@
 import { detectLang, type Lang } from "./i18n";
-import { THEMES, type ThemeId } from "./themes";
+import { sanitizeCustom, THEMES, type CustomTheme, type ThemeId } from "./themes";
 
 export type CursorStyle = "block" | "bar" | "underline";
+export type BellStyle = "none" | "visual" | "sound";
+export const INPUT_COLORS = ["magenta", "cyan", "green", "yellow", "blue", "red", "white"] as const;
+export type InputColor = (typeof INPUT_COLORS)[number];
+export const FONT_WEIGHTS = ["300", "normal", "500", "600", "bold"] as const;
+export type FontWeight = (typeof FONT_WEIGHTS)[number];
+export interface MetricsShown { cpu: boolean; gpu: boolean; ram: boolean; net: boolean }
 
 export interface Settings {
   theme: ThemeId;
@@ -13,7 +19,30 @@ export interface Settings {
   optionAsMeta: boolean;
   scrollback: number;
   highlightInput: boolean;
+  /** Subraya lo que escribes en el prompt. */
+  underlineInput: boolean;
+  inputColor: InputColor;
+  /** Vista de chat: tus comandos a la derecha, las respuestas a la izquierda. */
+  chatView: boolean;
   language: Lang;
+  customThemes: CustomTheme[];
+  /** Opacidad del fondo (solo macOS), 0.5–1. */
+  opacity: number;
+  /** Desenfoque detrás de la ventana cuando es translúcida (solo macOS). */
+  blur: boolean;
+  paddingX: number;
+  paddingY: number;
+  fontWeight: FontWeight;
+  fontWeightBold: FontWeight;
+  letterSpacing: number;
+  boldIsBright: boolean;
+  /** Contraste mínimo entre texto y fondo (1 = sin ajustar). */
+  minimumContrast: number;
+  bell: BellStyle;
+  copyOnSelect: boolean;
+  /** Shell propio (ruta o nombre); vacío = el del sistema. */
+  shell: string;
+  metrics: MetricsShown;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -26,7 +55,24 @@ export const DEFAULT_SETTINGS: Settings = {
   optionAsMeta: true,
   scrollback: 10000,
   highlightInput: true,
+  underlineInput: true,
+  inputColor: "magenta",
+  chatView: false,
   language: detectLang(),
+  customThemes: [],
+  opacity: 1,
+  blur: true,
+  paddingX: 12,
+  paddingY: 10,
+  fontWeight: "normal",
+  fontWeightBold: "bold",
+  letterSpacing: 0,
+  boldIsBright: true,
+  minimumContrast: 1,
+  bell: "visual",
+  copyOnSelect: false,
+  shell: "",
+  metrics: { cpu: true, gpu: true, ram: true, net: true },
 };
 
 export const FONT_SIZE = { min: 9, max: 32 } as const;
@@ -42,7 +88,11 @@ export function sanitize(raw: unknown): Settings {
   const lang = (raw as Record<string, unknown>).language;
   s.language = lang === "es" || lang === "en" ? lang : "es";
   const r = raw as Record<string, unknown>;
-  if (typeof r.theme === "string" && r.theme in THEMES) s.theme = r.theme as ThemeId;
+  if (Array.isArray(r.customThemes)) {
+    const seen = new Set<string>();
+    s.customThemes = r.customThemes.slice(0, 30).map(sanitizeCustom).filter((c): c is CustomTheme => !!c && !seen.has(c.id) && !!seen.add(c.id));
+  }
+  if (typeof r.theme === "string" && (r.theme in THEMES || s.customThemes.some((c) => c.id === r.theme))) s.theme = r.theme as ThemeId;
   if (typeof r.fontFamily === "string" && r.fontFamily.trim()) s.fontFamily = r.fontFamily.trim().slice(0, 80);
   if (typeof r.fontSize === "number" && Number.isFinite(r.fontSize)) s.fontSize = clamp(Math.round(r.fontSize), FONT_SIZE.min, FONT_SIZE.max);
   if (typeof r.lineHeight === "number" && Number.isFinite(r.lineHeight)) s.lineHeight = clamp(Math.round(r.lineHeight * 20) / 20, 1, 2);
@@ -50,6 +100,28 @@ export function sanitize(raw: unknown): Settings {
   if (typeof r.cursorBlink === "boolean") s.cursorBlink = r.cursorBlink;
   if (typeof r.optionAsMeta === "boolean") s.optionAsMeta = r.optionAsMeta;
   if (typeof r.highlightInput === "boolean") s.highlightInput = r.highlightInput;
+  if (typeof r.underlineInput === "boolean") s.underlineInput = r.underlineInput;
+  if (INPUT_COLORS.includes(r.inputColor as InputColor)) s.inputColor = r.inputColor as InputColor;
+  if (typeof r.chatView === "boolean") s.chatView = r.chatView;
+  const num = (v: unknown, lo: number, hi: number, step: number, f: number) =>
+    typeof v === "number" && Number.isFinite(v) ? clamp(Math.round(v / step) * step, lo, hi) : f;
+  s.opacity = num(r.opacity, 0.5, 1, 0.05, s.opacity);
+  if (typeof r.blur === "boolean") s.blur = r.blur;
+  s.paddingX = num(r.paddingX, 0, 40, 1, s.paddingX);
+  s.paddingY = num(r.paddingY, 0, 40, 1, s.paddingY);
+  if (FONT_WEIGHTS.includes(r.fontWeight as FontWeight)) s.fontWeight = r.fontWeight as FontWeight;
+  if (FONT_WEIGHTS.includes(r.fontWeightBold as FontWeight)) s.fontWeightBold = r.fontWeightBold as FontWeight;
+  s.letterSpacing = num(r.letterSpacing, -2, 5, 0.5, s.letterSpacing);
+  if (typeof r.boldIsBright === "boolean") s.boldIsBright = r.boldIsBright;
+  s.minimumContrast = num(r.minimumContrast, 1, 7, 0.5, s.minimumContrast);
+  if (r.bell === "none" || r.bell === "visual" || r.bell === "sound") s.bell = r.bell;
+  if (typeof r.copyOnSelect === "boolean") s.copyOnSelect = r.copyOnSelect;
+  if (typeof r.shell === "string") s.shell = r.shell.trim().slice(0, 200);
+  if (r.metrics && typeof r.metrics === "object") {
+    const m = r.metrics as Record<string, unknown>;
+    s.metrics = { ...DEFAULT_SETTINGS.metrics };
+    for (const k of ["cpu", "gpu", "ram", "net"] as const) if (typeof m[k] === "boolean") s.metrics[k] = m[k] as boolean;
+  }
   if (typeof r.scrollback === "number" && Number.isFinite(r.scrollback)) s.scrollback = clamp(Math.round(r.scrollback), 1000, 100000);
   return s;
 }

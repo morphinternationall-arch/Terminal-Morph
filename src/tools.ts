@@ -6,7 +6,7 @@ import { t } from "./i18n";
 export interface Entry { name: string; path: string; is_dir: boolean }
 export interface GitFile { status: string; path: string }
 export interface GitStatus { root: string; branch: string; ahead: number; behind: number; files: GitFile[] }
-export interface Metrics { cpu: number; mem_used: number; mem_total: number }
+export interface Metrics { cpu: number; mem_used: number; mem_total: number; gpu: number | null; net_rx: number; net_tx: number }
 export interface Commit { hash: string; parents: string[]; subject: string; author: string; date: string; refs: string[] }
 
 const demoFiles: Record<string, string> = {
@@ -52,7 +52,7 @@ export const tools = {
   sshHosts: (): Promise<string[]> => (isTauri() ? invoke("ssh_hosts") : Promise.resolve(["prod-01", "staging"])),
   homeDir: (): Promise<string | null> => (isTauri() ? invoke("home_dir") : Promise.resolve("/demo")),
   metrics: (): Promise<Metrics | null> =>
-    isTauri() ? invoke("system_metrics") : Promise.resolve({ cpu: 18 + Math.random() * 10, mem_used: 8.2e9, mem_total: 16e9 }),
+    isTauri() ? invoke("system_metrics") : Promise.resolve({ cpu: 18 + Math.random() * 10, mem_used: 8.2e9, mem_total: 16e9, gpu: 7 + Math.random() * 6, net_rx: 120_000 + Math.random() * 90_000, net_tx: 18_000 + Math.random() * 9_000 }),
   gitLog: (path: string): Promise<Commit[]> => (isTauri() ? invoke("git_log", { path, limit: 80 }) : Promise.resolve(demoLog)),
   readFile: (path: string): Promise<string> =>
     isTauri() ? invoke("read_text_file", { path }) : demoFiles[path] !== undefined ? Promise.resolve(demoFiles[path]) : Promise.reject("archivo de ejemplo inexistente"),
@@ -107,3 +107,21 @@ export const shellQuote = (p: string) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p
 /** ¿El final de la salida es una pregunta de contraseña de ssh? */
 export const isPasswordPrompt = (tail: string) =>
   /(password|contraseña|passphrase)[^\n]*:\s*$/i.test(tail.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ""));
+
+/** Velocidad de red legible: 820 B/s, 12 KB/s, 3.4 MB/s. */
+export function formatRate(bytesPerSec: number): string {
+  if (bytesPerSec < 1024) return `${Math.round(bytesPerSec)} B/s`;
+  if (bytesPerSec < 1024 ** 2) return `${Math.round(bytesPerSec / 1024)} KB/s`;
+  return `${(bytesPerSec / 1024 ** 2).toFixed(1)} MB/s`;
+}
+
+/** Texto de la barra inferior con las métricas elegidas. */
+export function formatMetrics(m: Metrics, show: { cpu: boolean; gpu: boolean; ram: boolean; net: boolean }): string {
+  const gb = (b: number) => (b / 1024 ** 3).toFixed(1);
+  const parts: string[] = [];
+  if (show.cpu) parts.push(`CPU ${Math.round(m.cpu)}%`);
+  if (show.gpu && m.gpu !== null && m.gpu !== undefined) parts.push(`GPU ${Math.round(m.gpu)}%`);
+  if (show.ram) parts.push(`RAM ${gb(m.mem_used)}/${gb(m.mem_total)} GB`);
+  if (show.net) parts.push(`↓ ${formatRate(m.net_rx)}  ↑ ${formatRate(m.net_tx)}`);
+  return parts.join("   ");
+}
