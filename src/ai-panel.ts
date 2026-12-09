@@ -1,5 +1,6 @@
 /** Modo IA del panel lateral: sesiones, configuración, instrucciones guardadas y agentes. */
 import { AGENT_NAMES, ai, newId, store, type AgentId, type AgentSession, type PermMode, type SavedPrompt } from "./agents";
+import { t } from "./i18n";
 import { h } from "./sidebar";
 import { baseName } from "./tools";
 
@@ -60,11 +61,11 @@ export class AiPanel {
       const dot = row.querySelector(".ai-dot");
       dot?.setAttribute("data-status", status);
       const sub = row.querySelector(".ai-sub");
-      if (sub) sub.textContent = `${AGENT_NAMES[session.agent]} · ${status}`;
+      if (sub) sub.textContent = `${t(AGENT_NAMES[session.agent])} · ${t(status)}`;
     }
     root.querySelectorAll<HTMLElement>("[data-changes]").forEach((b) => {
       const n = this.changeCounts.get(b.dataset.changes!);
-      b.textContent = n === undefined ? "Revisar cambios" : n === 0 ? "Revisar cambios (ninguno)" : `Revisar cambios (${n})`;
+      b.textContent = n === undefined ? t("Revisar cambios") : n === 0 ? t("Revisar cambios (ninguno)") : t("Revisar cambios ({n})", { n });
     });
   }
 
@@ -84,17 +85,17 @@ export class AiPanel {
   private sessionsSection(list: ReturnType<AiHost["sessions"]>): HTMLElement {
     const box = h("div", { class: "sb-list" });
     for (const { session: s, status, active } of list) {
-      const row = h("button", { class: "sb-row ai-session" + (active ? " active" : ""), "data-session": s.id, title: `${s.cwd}${s.worktree ? `\nRama ${s.worktree.branch}` : ""}` },
+      const row = h("button", { class: "sb-row ai-session" + (active ? " active" : ""), "data-session": s.id, title: `${s.cwd}${s.worktree ? "\n" + t("Rama {branch}", { branch: s.worktree.branch }) : ""}` },
         h("span", { class: "ai-dot", "data-status": status, "aria-hidden": "true" }),
-        h("span", { class: "ai-text" }, h("span", { class: "sb-name" }, s.name), h("span", { class: "ai-sub" }, `${AGENT_NAMES[s.agent]} · ${status}`)),
+        h("span", { class: "ai-text" }, h("span", { class: "sb-name" }, s.name), h("span", { class: "ai-sub" }, `${t(AGENT_NAMES[s.agent])} · ${t(status)}`)),
       );
       row.addEventListener("click", () => this.host.openSession(s.id));
       box.append(row);
     }
-    if (!list.length && !this.creating) box.append(h("p", { class: "sb-muted" }, "Cada sesión es una pestaña con su agente. Con copia aislada, varias sesiones trabajan el mismo repo sin pisarse."));
+    if (!list.length && !this.creating) box.append(h("p", { class: "sb-muted" }, t("Cada sesión es una pestaña con su agente. Con copia aislada, varias sesiones trabajan el mismo repo sin pisarse.")));
     if (this.creating) box.append(this.newSessionForm());
     else {
-      const add = h("button", { class: "sb-add" }, "+ Nueva sesión");
+      const add = h("button", { class: "sb-add" }, t("+ Nueva sesión"));
       add.addEventListener("click", () => {
         this.creating = true;
         this.error = "";
@@ -105,18 +106,18 @@ export class AiPanel {
       });
       box.append(add);
     }
-    return this.section("Sesiones", box);
+    return this.section(t("Sesiones"), box);
   }
 
   private newSessionForm(): HTMLElement {
     const d = this.draft;
-    const name = h("input", { placeholder: "Ej. Refactor de reintentos", "aria-label": "Nombre de la sesión" });
+    const name = h("input", { placeholder: t("Ej. Refactor de reintentos"), "aria-label": t("Nombre de la sesión") });
     name.value = d.name;
     name.addEventListener("input", () => (d.name = name.value));
 
-    const agent = h("select", { "aria-label": "Agente" });
+    const agent = h("select", { "aria-label": t("Agente") });
     for (const id of ["claude", "codex", "otro"] as AgentId[]) {
-      const label = id === "otro" ? AGENT_NAMES[id] : `${AGENT_NAMES[id]}${this.agents.length && !this.installed(id) ? " (no encontrado)" : ""}`;
+      const label = id === "otro" ? t(AGENT_NAMES[id]) : `${AGENT_NAMES[id]}${this.agents.length && !this.installed(id) ? t(" (no encontrado)") : ""}`;
       const o = h("option", { value: id }, label);
       if (id === d.agent) o.selected = true;
       agent.append(o);
@@ -125,13 +126,13 @@ export class AiPanel {
       d.agent = agent.value as AgentId;
       this.rerender();
     });
-    const command = d.agent === "otro" ? h("input", { placeholder: "Ej. aider --model sonnet", "aria-label": "Comando" }) : null;
+    const command = d.agent === "otro" ? h("input", { placeholder: t("Ej. aider --model sonnet"), "aria-label": t("Comando") }) : null;
     if (command) {
       command.value = d.command ?? "";
       command.addEventListener("input", () => (d.command = command.value));
     }
 
-    const folder = h("select", { "aria-label": "Carpeta" });
+    const folder = h("select", { "aria-label": t("Carpeta") });
     const folders = this.host.folders();
     if (d.dir && !folders.some((f) => f.path === d.dir)) folders.unshift({ label: baseName(d.dir), path: d.dir });
     for (const f of folders) {
@@ -139,7 +140,7 @@ export class AiPanel {
       if (f.path === d.dir) o.selected = true;
       folder.append(o);
     }
-    folder.append(h("option", { value: "__pick" }, "Elegir otra carpeta…"));
+    folder.append(h("option", { value: "__pick" }, t("Elegir otra carpeta…")));
     folder.addEventListener("change", async () => {
       if (folder.value === "__pick") {
         const p = await this.host.pickFolder();
@@ -152,10 +153,10 @@ export class AiPanel {
     wt.checked = d.worktree;
     wt.addEventListener("change", () => (d.worktree = wt.checked));
 
-    const perm = h("div", { class: "ai-seg", role: "radiogroup", "aria-label": "Permisos" });
+    const perm = h("div", { class: "ai-seg", role: "radiogroup", "aria-label": t("Permisos") });
     for (const [v, label, tip] of [
-      ["ask", "Preguntar", "El agente te pide permiso antes de editar archivos o correr comandos."],
-      ["auto", "Automático", "Edita archivos de la carpeta sin preguntar. Tú revisas el diff al final."],
+      ["ask", t("Preguntar"), t("El agente te pide permiso antes de editar archivos o correr comandos.")],
+      ["auto", t("Automático"), t("Edita archivos de la carpeta sin preguntar. Tú revisas el diff al final.")],
     ] as const) {
       const b = h("button", { type: "button", role: "radio", "aria-checked": String(d.perm === v), title: tip }, label);
       b.addEventListener("click", () => {
@@ -165,44 +166,44 @@ export class AiPanel {
       perm.append(b);
     }
 
-    const prompt = h("textarea", { rows: "3", placeholder: "Qué quieres que haga (opcional)", "aria-label": "Instrucción inicial" });
+    const prompt = h("textarea", { rows: "3", placeholder: t("Qué quieres que haga (opcional)"), "aria-label": t("Instrucción inicial") });
     prompt.value = d.prompt;
     prompt.addEventListener("input", () => (d.prompt = prompt.value));
 
-    const create = h("button", { class: "sb-btn primary", type: "submit" }, "Crear sesión");
-    const cancel = h("button", { class: "sb-btn", type: "button" }, "Cancelar");
+    const create = h("button", { class: "sb-btn primary", type: "submit" }, t("Crear sesión"));
+    const cancel = h("button", { class: "sb-btn", type: "button" }, t("Cancelar"));
     cancel.addEventListener("click", () => {
       this.creating = false;
       this.rerender();
     });
     const field = (label: string, ...el: (Node | null)[]) => h("label", { class: "ai-field" }, h("span", {}, label), ...el);
     const form = h("form", { class: "ai-form" },
-      field("Nombre", name),
-      field("Agente", agent),
-      command ? field("Comando", command) : null,
-      field("Carpeta", folder),
-      h("label", { class: "ai-check" }, wt, h("span", {}, "Copia aislada (worktree)", h("small", {}, "Trabaja en una rama aparte para no pisar otras sesiones. La carpeta debe ser un repo de git."))),
-      field("Permisos", perm),
-      field("Instrucción inicial", prompt),
+      field(t("Nombre"), name),
+      field(t("Agente"), agent),
+      command ? field(t("Comando"), command) : null,
+      field(t("Carpeta"), folder),
+      h("label", { class: "ai-check" }, wt, h("span", {}, t("Copia aislada (worktree)"), h("small", {}, t("Trabaja en una rama aparte para no pisar otras sesiones. La carpeta debe ser un repo de git.")))),
+      field(t("Permisos"), perm),
+      field(t("Instrucción inicial"), prompt),
       this.error ? h("p", { class: "sb-muted error" }, this.error) : null,
       h("div", { class: "sb-pass-btns" }, create, cancel),
     );
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!d.dir) {
-        this.error = "Elige una carpeta.";
+        this.error = t("Elige una carpeta.");
         this.rerender();
         return;
       }
       if (d.agent === "otro" && !d.command?.trim()) {
-        this.error = "Escribe el comando del agente.";
+        this.error = t("Escribe el comando del agente.");
         this.rerender();
         return;
       }
       create.disabled = true;
-      create.textContent = "Creando…";
+      create.textContent = t("Creando…");
       try {
-        await this.host.startSession({ ...d, name: d.name.trim() || `Sesión ${this.host.sessions().length + 1}` });
+        await this.host.startSession({ ...d, name: d.name.trim() || t("Sesión {n}", { n: this.host.sessions().length + 1 }) });
         this.creating = false;
         this.error = "";
         this.draft = { ...d, name: "", prompt: "" };
@@ -216,11 +217,11 @@ export class AiPanel {
 
   private configSection(s: AgentSession): HTMLElement {
     const row = (k: string, v: string, title = v) => h("div", { class: "ai-kv" }, h("span", {}, k), h("span", { class: "mono", title }, v));
-    const review = h("button", { class: "sb-btn primary ai-wide", "data-changes": s.id }, "Revisar cambios");
+    const review = h("button", { class: "sb-btn primary ai-wide", "data-changes": s.id }, t("Revisar cambios"));
     review.addEventListener("click", () => this.host.reviewSession(s.id));
     const confirming = this.confirmClose === s.id;
-    const close = h("button", { class: "sb-btn ai-wide" + (confirming ? " danger" : "") }, confirming ? (s.worktree ? "¿Cerrar y borrar la copia?" : "¿Cerrar la sesión?") : "Cerrar sesión");
-    close.title = s.worktree ? "Cierra la pestaña y borra la copia aislada y su rama. Integra antes lo que quieras conservar." : "Cierra la pestaña y quita la sesión de la lista. Tus archivos no se tocan.";
+    const close = h("button", { class: "sb-btn ai-wide" + (confirming ? " danger" : "") }, confirming ? (s.worktree ? t("¿Cerrar y borrar la copia?") : t("¿Cerrar la sesión?")) : t("Cerrar sesión"));
+    close.title = s.worktree ? t("Cierra la pestaña y borra la copia aislada y su rama. Integra antes lo que quieras conservar.") : t("Cierra la pestaña y quita la sesión de la lista. Tus archivos no se tocan.");
     close.addEventListener("click", async () => {
       if (!confirming) {
         this.confirmClose = s.id;
@@ -236,15 +237,15 @@ export class AiPanel {
       this.rerender();
     });
     const box = h("div", { class: "ai-card" },
-      row("Agente", AGENT_NAMES[s.agent] + (s.agent === "otro" && s.command ? ` (${s.command})` : "")),
-      row("Carpeta", baseName(s.worktree?.root ?? s.cwd), s.worktree?.root ?? s.cwd),
-      s.worktree ? row("Copia", s.worktree.branch, `${s.worktree.path}\nSale de ${s.worktree.base}`) : row("Copia", "no, trabaja directo"),
-      row("Permisos", s.perm === "auto" ? "Automático" : "Preguntar antes"),
+      row(t("Agente"), t(AGENT_NAMES[s.agent]) + (s.agent === "otro" && s.command ? ` (${s.command})` : "")),
+      row(t("Carpeta"), baseName(s.worktree?.root ?? s.cwd), s.worktree?.root ?? s.cwd),
+      s.worktree ? row(t("Copia"), s.worktree.branch, `${s.worktree.path}\n${t("Sale de {base}", { base: s.worktree.base })}`) : row(t("Copia"), t("no, trabaja directo")),
+      row(t("Permisos"), s.perm === "auto" ? t("Automático") : t("Preguntar antes")),
       review,
       close,
       this.error && !this.creating ? h("p", { class: "sb-muted error" }, this.error) : null,
     );
-    return this.section("Esta sesión", box);
+    return this.section(t("Esta sesión"), box);
   }
 
   private promptsSection(): HTMLElement {
@@ -254,8 +255,8 @@ export class AiPanel {
         box.append(this.promptForm(p));
         continue;
       }
-      const row = h("button", { class: "sb-row", title: `${p.text}\n\nClic: escribirla en la sesión activa` }, h("span", { class: "sb-name" }, p.title));
-      const edit = h("span", { class: "sb-del", role: "button", "aria-label": `Editar ${p.title}`, title: "Editar" }, "✎");
+      const row = h("button", { class: "sb-row", title: `${p.text}\n\n${t("Clic: escribirla en la sesión activa")}` }, h("span", { class: "sb-name" }, p.title));
+      const edit = h("span", { class: "sb-del", role: "button", "aria-label": t("Editar {name}", { name: p.title }), title: t("Editar") }, "✎");
       edit.addEventListener("click", (e) => {
         e.stopPropagation();
         this.editingPrompt = p.id;
@@ -267,7 +268,7 @@ export class AiPanel {
     }
     if (this.editingPrompt === "new") box.append(this.promptForm({ id: newId(), title: "", text: "" }, true));
     else {
-      const add = h("button", { class: "sb-add" }, "+ Nueva instrucción");
+      const add = h("button", { class: "sb-add" }, t("+ Nueva instrucción"));
       add.addEventListener("click", () => {
         this.editingPrompt = "new";
         this.rerender();
@@ -275,17 +276,17 @@ export class AiPanel {
       });
       box.append(add);
     }
-    return this.section("Instrucciones guardadas", box);
+    return this.section(t("Instrucciones guardadas"), box);
   }
 
   private promptForm(p: SavedPrompt, isNew = false): HTMLElement {
-    const title = h("input", { placeholder: "Título", "aria-label": "Título" });
+    const title = h("input", { placeholder: t("Título"), "aria-label": t("Título") });
     title.value = p.title;
-    const text = h("textarea", { rows: "4", placeholder: "Texto que se escribe en la sesión", "aria-label": "Texto" });
+    const text = h("textarea", { rows: "4", placeholder: t("Texto que se escribe en la sesión"), "aria-label": t("Texto") });
     text.value = p.text;
-    const save = h("button", { class: "sb-btn primary", type: "submit" }, "Guardar");
-    const cancel = h("button", { class: "sb-btn", type: "button" }, "Cancelar");
-    const del = isNew ? null : h("button", { class: "sb-btn", type: "button" }, "Borrar");
+    const save = h("button", { class: "sb-btn primary", type: "submit" }, t("Guardar"));
+    const cancel = h("button", { class: "sb-btn", type: "button" }, t("Cancelar"));
+    const del = isNew ? null : h("button", { class: "sb-btn", type: "button" }, t("Borrar"));
     const done = () => {
       store.savePrompts(this.prompts);
       this.editingPrompt = null;
@@ -313,17 +314,17 @@ export class AiPanel {
   private agentsSection(): HTMLElement {
     const box = h("div", { class: "sb-list" });
     const hints: Record<string, string> = {
-      claude: "Instálalo con: curl -fsSL https://claude.ai/install.sh | bash",
-      codex: "Instálalo con: npm i -g @openai/codex",
+      claude: t("Instálalo con: {cmd}", { cmd: "curl -fsSL https://claude.ai/install.sh | bash" }),
+      codex: t("Instálalo con: {cmd}", { cmd: "npm i -g @openai/codex" }),
     };
     for (const id of ["claude", "codex"]) {
       const ok = this.installed(id);
       box.append(h("div", { class: "ai-agent", title: ok ? this.agents.find((a) => a.id === id)!.path! : hints[id] },
         h("span", { class: "ai-dot", "data-status": ok ? "trabajando" : "cerrada" }),
-        h("span", { class: "sb-name" }, AGENT_NAMES[id as AgentId]),
-        h("span", { class: "ai-sub" }, this.agents.length ? (ok ? "instalado" : "no encontrado") : "buscando…"),
+        h("span", { class: "sb-name" }, t(AGENT_NAMES[id as AgentId])),
+        h("span", { class: "ai-sub" }, this.agents.length ? (ok ? t("instalado") : t("no encontrado")) : t("buscando…")),
       ));
     }
-    return this.section("Agentes", box);
+    return this.section(t("Agentes"), box);
   }
 }

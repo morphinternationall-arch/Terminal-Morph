@@ -6,10 +6,12 @@ import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/700.css";
 import "./styles.css";
 import { App } from "./app";
+import { setLang } from "./i18n";
 import { SettingsStore } from "./settings";
 
 async function boot() {
   const store = new SettingsStore();
+  setLang(store.get().language);
   // xterm mide la fuente al abrirse: hay que cargarla antes del primer panel.
   try {
     await Promise.all([

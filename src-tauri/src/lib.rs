@@ -1,4 +1,5 @@
 mod agents;
+mod docker;
 mod pty;
 mod secrets;
 mod shell_integration;
@@ -36,6 +37,8 @@ pub fn run() {
             agents::worktree_commit,
             agents::worktree_merge,
             agents::worktree_remove,
+            docker::docker_ps,
+            docker::docker_action,
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar Terminal Morph");

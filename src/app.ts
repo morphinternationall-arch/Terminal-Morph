@@ -7,6 +7,7 @@ import { agentCommand, ai, newId, store as aiStore, type AgentSession } from "./
 import { AiPanel, type NewSessionDraft, type SessionStatus } from "./ai-panel";
 import { Editor } from "./editor";
 import { Review } from "./review";
+import { setLang, t } from "./i18n";
 import { Sidebar } from "./sidebar";
 import { tools } from "./tools";
 import { applyUiTheme, THEMES } from "./themes";
@@ -96,7 +97,19 @@ export class App {
     document.getElementById("toggle-sidebar")!.addEventListener("click", () => this.sidebar.toggle());
     this.startMetrics();
     applyUiTheme(THEMES[store.get().theme]);
+    setLang(store.get().language);
+    this.applyStaticTexts();
+    let lang = store.get().language;
     store.subscribe((s) => {
+      if (s.language !== lang) {
+        lang = s.language;
+        setLang(lang);
+        this.applyStaticTexts();
+        this.sidebar.render();
+        this.renderTabs();
+        this.editor.refresh();
+        if (this.review.isVisible() && this.review.current) void this.review.open(this.review.current);
+      }
       applyUiTheme(THEMES[s.theme]);
       this.allPanes().forEach((p) => p.applySettings(s));
       this.renderStatus();
@@ -110,6 +123,20 @@ export class App {
       if (pane) this.closePane(pane);
     });
     document.body.classList.toggle("mac", isMac);
+  }
+
+  /** Textos fijos de index.html (botones de la barra de título). */
+  private applyStaticTexts(): void {
+    const set = (id: string, label: string, title: string) => {
+      const el = document.getElementById(id);
+      el?.setAttribute("aria-label", label);
+      el?.setAttribute("title", title);
+    };
+    set("toggle-sidebar", t("Mostrar u ocultar el panel lateral"), t("Panel lateral (⌘B)"));
+    set("new-tab", t("Nueva pestaña"), t("Nueva pestaña (⌘T)"));
+    set("open-settings", t("Ajustes"), t("Ajustes (⌘,)"));
+    document.getElementById("tabs")?.setAttribute("aria-label", t("Pestañas"));
+    document.getElementById("sidebar")?.setAttribute("aria-label", t("Panel lateral"));
   }
 
   start(): void {
@@ -182,8 +209,8 @@ export class App {
       } catch (e) {
         const msg = String(e);
         throw new Error(/not a git repository|no es un repositorio/i.test(msg)
-          ? "Esa carpeta no es un repo de git. Quita la copia aislada o elige un repo."
-          : `No se pudo crear la copia aislada: ${msg}`);
+          ? t("Esa carpeta no es un repo de git. Quita la copia aislada o elige un repo.")
+          : t("No se pudo crear la copia aislada: {e}", { e: msg }));
       }
     }
     const s: AgentSession = {
@@ -359,19 +386,20 @@ export class App {
 
   private renderTabs(): void {
     const frag = document.createDocumentFragment();
-    this.tabs.forEach((t, i) => {
+    this.tabs.forEach((tab, i) => {
+      const t_ = tab;
       const btn = document.createElement("button");
       btn.className = "tab" + (i === this.active ? " active" : "");
-      btn.title = t.focused.title;
+      btn.title = t_.focused.title;
       const label = document.createElement("span");
       label.className = "tab-label";
-      const n = leaves(t.root).length;
-      const session = t.sessionId ? this.sessions.find((x) => x.id === t.sessionId) : undefined;
-      label.textContent = (session ? `✦ ${session.name}` : t.focused.title) + (n > 1 ? ` · ${n}` : "");
+      const n = leaves(t_.root).length;
+      const session = t_.sessionId ? this.sessions.find((x) => x.id === t_.sessionId) : undefined;
+      label.textContent = (session ? `✦ ${session.name}` : t_.focused.title) + (n > 1 ? ` · ${n}` : "");
       if (session) btn.classList.add("ai");
       const close = document.createElement("span");
       close.className = "tab-close";
-      close.setAttribute("aria-label", "Cerrar pestaña");
+      close.setAttribute("aria-label", t("Cerrar pestaña"));
       close.textContent = "×";
       close.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -390,7 +418,7 @@ export class App {
     const s = this.store.get();
     const m = isMac ? "⌘" : "Ctrl+Shift+";
     const left = document.createElement("span");
-    left.textContent = `${THEMES[s.theme].name} · ${s.fontFamily} ${s.fontSize}px   ·   ${m}T pestaña  ${m}D dividir  ${m}B panel  ${m}, ajustes`;
+    left.textContent = `${t(THEMES[s.theme].name)} · ${s.fontFamily} ${s.fontSize}px   ·   ${t("{m}T pestaña  {m}D dividir  {m}B panel  {m}, ajustes", { m })}`;
     const right = document.createElement("span");
     right.className = "metrics";
     right.textContent = this.metricsText;

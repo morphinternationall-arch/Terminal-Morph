@@ -1,6 +1,7 @@
 /** Datos del panel lateral, desde Rust (o de ejemplo en el modo demostración). */
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./backend";
+import { t } from "./i18n";
 
 export interface Entry { name: string; path: string; is_dir: boolean }
 export interface GitFile { status: string; path: string }
@@ -20,6 +21,14 @@ const demoLog: Commit[] = [
   { hash: "a1", parents: [], subject: "Primer commit", author: "Tú", date: "hace 3 días", refs: [] },
 ];
 const demoSaved = new Set<string>();
+
+export interface Container { id: string; name: string; image: string; state: string; status: string; ports: string; project: string }
+export interface DockerInfo { installed: boolean; error: string | null; containers: Container[] }
+const demoContainers: Container[] = [
+  { id: "c1", name: "tienda-db-1", image: "postgres:16", state: "running", status: "Up 3 hours", ports: "0.0.0.0:5432->5432/tcp", project: "tienda" },
+  { id: "c2", name: "tienda-web-1", image: "node:22", state: "running", status: "Up 3 hours", ports: "0.0.0.0:3000->3000/tcp", project: "tienda" },
+  { id: "c3", name: "redis", image: "redis:7", state: "exited", status: "Exited (0) 2 days ago", ports: "", project: "" },
+];
 
 const demoTree: Record<string, Entry[]> = {
   "/demo": [
@@ -58,10 +67,18 @@ export const tools = {
     isTauri() ? invoke("ssh_password_delete", { host }) : Promise.resolve(void demoSaved.delete(host)),
   /** Rust escribe la contraseña directo en el shell; nunca pasa por la interfaz. */
   sshFill: (id: number, host: string): Promise<void> => (isTauri() ? invoke("ssh_password_fill", { id, host }) : Promise.resolve()),
+  dockerPs: (): Promise<DockerInfo> =>
+    isTauri() ? invoke("docker_ps") : Promise.resolve({ installed: true, error: null, containers: demoContainers.map((c) => ({ ...c })) }),
+  dockerAction: (id: string, action: "start" | "stop" | "restart"): Promise<void> => {
+    if (isTauri()) return invoke("docker_action", { id, action });
+    const c = demoContainers.find((x) => x.id === id);
+    if (c) c.state = action === "stop" ? "exited" : "running";
+    return Promise.resolve();
+  },
   async pickFolder(): Promise<string | null> {
     if (!isTauri()) return "/demo";
     const { open } = await import("@tauri-apps/plugin-dialog");
-    const r = await open({ directory: true, multiple: false, title: "Elige la carpeta del proyecto" });
+    const r = await open({ directory: true, multiple: false, title: t("Elige la carpeta del proyecto") });
     return typeof r === "string" ? r : null;
   },
 };
