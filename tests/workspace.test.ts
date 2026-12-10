@@ -31,3 +31,12 @@ describe("nombres de pestañas", () => {
     expect(w?.tabs[1]).not.toHaveProperty("name");
   });
 });
+
+describe("pestañas ocultas", () => {
+  it("recuerda solo stashed === true", () => {
+    const leaf = { kind: "leaf", cwd: null };
+    const w = parseWorkspace(JSON.stringify({ active: 0, tabs: [{ root: leaf, focus: 0, stashed: true }, { root: leaf, focus: 0, stashed: "sí" }] }));
+    expect(w?.tabs[0].stashed).toBe(true);
+    expect(w?.tabs[1]).not.toHaveProperty("stashed");
+  });
+});

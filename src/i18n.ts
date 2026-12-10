@@ -297,4 +297,10 @@ export const EN: Record<string, string> = {
   "Borrar {name}": "Delete {name}",
   "Borrar del archivo": "Delete from archive",
   "Archivadas · {n}": "Archived · {n}",
+  "Ocultar pestaña": "Hide tab",
+  "Ocultar pestaña (sigue corriendo; la recuperas desde el panel lateral)": "Hide tab (keeps running; bring it back from the sidebar)",
+  "Clic: volver a mostrarla": "Click: show it again",
+  "Corriendo": "Running",
+  "En espera": "Idle",
+  "Ocultas · {n}": "Hidden · {n}",
 };

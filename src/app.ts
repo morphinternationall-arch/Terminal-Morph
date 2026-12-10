@@ -25,6 +25,8 @@ interface Tab {
   sessionId?: string;
   /** Nombre que le puso el usuario (si no, se usa el título del shell). */
   name?: string;
+  /** Oculta: fuera de la barra de pestañas, pero sus procesos siguen corriendo. */
+  stashed?: boolean;
 }
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform) || navigator.userAgent.includes("Mac OS");
@@ -64,6 +66,8 @@ export class App {
       },
       editorFiles: () => this.editor?.openFiles ?? [],
       archived: () => this.archive.list(),
+      stashed: () => this.tabs.flatMap((tab, index) => (tab.stashed ? [{ index, name: this.tabName(tab), cwd: tab.focused.cwd, busy: leaves(tab.root).some((p) => Date.now() - p.lastOutput < 3000) }] : [])),
+      showStashed: (index) => this.activate(index),
       reopenArchived: (id) => this.reopenArchived(id),
       deleteArchived: (id) => {
         this.archive.remove(id);
@@ -134,7 +138,7 @@ export class App {
     let last = { id: -1, at: 0 };
     this.tabbar.addEventListener("mousedown", (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLElement>(".tab");
-      if (!btn || e.button !== 0 || (e.target as HTMLElement).closest(".tab-close, .tab-archive, .tab-rename")) return;
+      if (!btn || e.button !== 0 || (e.target as HTMLElement).closest(".tab-close, .tab-archive, .tab-stash, .tab-rename")) return;
       const tab = this.tabs[Number(btn.dataset.index)];
       if (!tab) return;
       const now = Date.now();
@@ -176,7 +180,8 @@ export class App {
       this.restoring = true;
       saved.tabs.forEach((t) => this.restoreTab(t));
       this.restoring = false;
-      this.activate(saved.active);
+      if (this.tabs[saved.active]?.stashed) this.activateVisibleNear(saved.active);
+      else this.activate(saved.active);
     } else this.newTab();
     // Al salir de la app los shells se cierran: eso no debe borrar las pestañas guardadas.
     window.addEventListener("beforeunload", () => {
@@ -225,7 +230,7 @@ export class App {
     const el = document.createElement("div");
     el.className = "tab-content hidden";
     this.panesHost.appendChild(el);
-    const tab: Tab = { id: this.nextTabId++, root, focused: panes[Math.min(saved.focus, panes.length - 1)] ?? panes[0], el, sessionId: session?.id, name: saved.name };
+    const tab: Tab = { id: this.nextTabId++, root, focused: panes[Math.min(saved.focus, panes.length - 1)] ?? panes[0], el, sessionId: session?.id, name: saved.name, stashed: saved.stashed };
     this.tabs.push(tab);
     this.renderLayout(tab);
     starts.forEach((s, i) => void s.pane.start(s.cwd ?? undefined, s.input, transcripts[i]));
@@ -266,6 +271,11 @@ export class App {
 
   activate(i: number): void {
     if (i < 0 || i >= this.tabs.length) return;
+    if (this.tabs[i].stashed) {
+      // Volver a mostrar una pestaña oculta.
+      this.tabs[i].stashed = false;
+      this.sidebar?.render();
+    }
     this.editor?.hide();
     this.active = i;
     this.review?.hide();
@@ -404,7 +414,36 @@ export class App {
       return;
     }
     const next = i < this.active ? this.active - 1 : i === this.active ? Math.min(i, this.tabs.length - 1) : this.active;
-    this.activate(next);
+    if (this.tabs[next]?.stashed) this.activateVisibleNear(next);
+    else this.activate(next);
+  }
+
+  /** Activa la pestaña visible más cercana a `i`; si todas están ocultas, abre una nueva. */
+  private activateVisibleNear(i: number): void {
+    for (let d = 0; d < this.tabs.length; d++) {
+      for (const j of [i - d, i + d]) {
+        if (j >= 0 && j < this.tabs.length && !this.tabs[j].stashed) return this.activate(j);
+      }
+    }
+    this.active = -1;
+    this.newTab();
+  }
+
+  /** Oculta la pestaña sin cerrarla: sus procesos siguen corriendo. */
+  stashTab(i: number): void {
+    const tab = this.tabs[i];
+    if (!tab) return;
+    tab.stashed = true;
+    tab.el.classList.add("hidden");
+    if (i === this.active) this.activateVisibleNear(i);
+    else this.renderTabs();
+    this.sidebar.render();
+    this.saveWorkspace();
+  }
+
+  private tabName(tab: Tab): string {
+    const session = tab.sessionId ? this.sessions.find((x) => x.id === tab.sessionId) : undefined;
+    return tab.name ?? (session ? `✦ ${session.name}` : tab.focused.title);
   }
 
   private setFocus(p: Pane): void {
@@ -525,6 +564,7 @@ export class App {
       focus: Math.max(0, leaves(tab.root).indexOf(tab.focused)),
       sessionId: tab.sessionId,
       name: tab.name,
+      stashed: tab.stashed || undefined,
     };
   }
 
@@ -559,6 +599,7 @@ export class App {
     if (this.renaming) return; // no borrar el cuadro de texto mientras se escribe el nombre
     const frag = document.createDocumentFragment();
     this.tabs.forEach((tab, i) => {
+      if (tab.stashed) return;
       const t_ = tab;
       const btn = document.createElement("button");
       btn.className = "tab" + (i === this.active ? " active" : "");
@@ -588,7 +629,17 @@ export class App {
         e.stopPropagation();
         this.archiveTab(i);
       });
-      btn.append(label, arch, close);
+      const stash = document.createElement("span");
+      stash.className = "tab-archive tab-stash";
+      stash.setAttribute("role", "button");
+      stash.setAttribute("aria-label", t("Ocultar pestaña"));
+      stash.title = t("Ocultar pestaña (sigue corriendo; la recuperas desde el panel lateral)");
+      stash.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg>';
+      stash.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.stashTab(i);
+      });
+      btn.append(label, stash, arch, close);
       btn.addEventListener("click", () => this.activate(i));
       btn.addEventListener("auxclick", (e) => e.button === 1 && this.closeTab(i));
       frag.appendChild(btn);
@@ -644,13 +695,18 @@ export class App {
     else if (is("b")) this.sidebar.toggle();
     else if (is("i")) this.sidebar.showMode(this.sidebar.isIaMode ? "terminal" : "ia");
     else if (is("a") && e.shiftKey) this.archiveTab(this.active);
+    else if (is("h") && e.shiftKey) this.stashTab(this.active);
     else if (is("w")) tab && this.closePane(tab.focused);
     else if (is("d")) this.split(e.shiftKey && isMac ? "column" : "row");
     else if (is("e") && !isMac) this.split("column");
     else if (e.code === "BracketLeft" && e.shiftKey) this.cycleTab(-1);
     else if (e.code === "BracketRight" && e.shiftKey && isMac) this.cycleTab(1);
     else if (digit === "0") this.store.update({ fontSize: DEFAULT_SETTINGS.fontSize });
-    else if (digit) this.activate(digit === "9" ? this.tabs.length - 1 : Number(digit) - 1);
+    else if (digit) {
+      const visible = this.visibleTabs();
+      const target = visible[digit === "9" ? visible.length - 1 : Number(digit) - 1];
+      if (target !== undefined) this.activate(target);
+    }
     else if (k === "," || e.code === "Comma") this.settingsPanel.open();
     else if (k === "=" || k === "+" || e.code === "Equal" || e.code === "NumpadAdd") this.bumpFont(1);
     else if (k === "-" || e.code === "Minus" || e.code === "NumpadSubtract") this.bumpFont(-1);
@@ -675,7 +731,15 @@ export class App {
   }
 
   private cycleTab(delta: number): void {
-    if (this.tabs.length) this.activate((this.active + delta + this.tabs.length) % this.tabs.length);
+    const visible = this.visibleTabs();
+    if (!visible.length) return;
+    const pos = Math.max(0, visible.indexOf(this.active));
+    this.activate(visible[(pos + delta + visible.length) % visible.length]);
+  }
+
+  /** Índices de las pestañas que se ven en la barra. */
+  private visibleTabs(): number[] {
+    return this.tabs.flatMap((t, i) => (t.stashed ? [] : [i]));
   }
 
   private lastMetrics: Metrics | null = null;
