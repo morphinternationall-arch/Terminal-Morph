@@ -31,6 +31,11 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
   - **Instrucciones guardadas**: un clic las escribe en la sesión activa.
   - Las sesiones se recuerdan; al reabrir una cerrada se retoma la conversación anterior (`claude --continue`, `codex resume --last`).
 - **Docker** en el panel lateral: tus contenedores agrupados por proyecto de compose, con arrancar, detener, reiniciar, ver logs y abrir una terminal dentro. Funciona con Docker Desktop, OrbStack, Colima o Rancher Desktop.
+- **Paleta de comandos** (⌘K en Mac, Ctrl+Shift+P en Windows): busca y abre pestañas (también ocultas y archivadas), sesiones de IA, proyectos, hosts SSH, contenedores de Docker (logs, terminal, arrancar/detener), temas, espacios de trabajo, acciones y snippets. Búsqueda difusa y sin acentos.
+- **Snippets con campos**: comandos guardados como `git checkout -b fix/{{ticket}}` o `kubectl logs -n {{entorno:staging}}`; al elegirlos, la paleta pide los campos y los corre (⌥↵ los escribe sin correr). Se crean y editan desde la paleta.
+- **Historial de comandos** de todas las pestañas (se guarda entre sesiones): en la paleta (⌘⇧F lo abre directo) se filtra por texto del comando o de su salida, solo errores o esta carpeta. ↵ vuelve a correr, ⌥↵ lo escribe sin correr, ⇧↵ copia comando y salida en Markdown.
+- **Espacios de trabajo con nombre**: guarda las pestañas (con divisiones, carpetas y ocultas), los archivos del editor y el panel lateral bajo un nombre ("Backend API", "Infra") y cambia entre ellos desde la paleta. Si hay procesos corriendo, pregunta si cerrarlos o dejarlos ocultos.
+- **Vista de chat** con filtros (Todos, Solo errores, Salida larga) y "Copiar como Markdown" en cada respuesta.
 - **Sesiones de IA más claras**: cada pestaña de sesión muestra su estado (trabajando, esperando aprobación, con error, cambios listos o en espera) con un punto de color; si un agente pide permiso mientras ves otra pestaña, la suya se ilumina. Botón "Revisar N" directo en la pestaña cuando hay archivos cambiados, y badges `:PUERTO` con los servidores que levantó la sesión (clic para abrir en el navegador, × para detenerlo).
 - **Cierre limpio**: al cerrar una sesión de IA se terminan todos sus procesos (de los hijos hacia arriba, primero SIGTERM y a los 1.5 s SIGKILL), también los que quedaron corriendo dentro de su copia aislada. Si algo sobrevive, el panel IA ofrece "Forzar cierre".
 - **Contexto en las instrucciones guardadas**: `@git-diff`, `@git-status`, `@tree` y `@last-error` (el último comando que falló y su salida) se reemplazan por su contenido al enviarlas. Una instrucción puede ser solo de un proyecto.
@@ -55,6 +60,9 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 | ⌘⇧A | Archivar la pestaña (cierra sus procesos) |
 | ⌘⇧H | Ocultar la pestaña (sus procesos siguen) |
 | ⌘⇧L | Ver la salida de la pestaña en el visor de logs |
+| ⌘K (Windows: Ctrl+Shift+P) | Paleta de comandos |
+| ⌘⇧F | Buscar en el historial de comandos |
+| ⌘⇧K | Limpiar la pantalla (antes ⌘K) |
 | Doble clic en una pestaña | Renombrarla |
 | ⌘B | Mostrar u ocultar el panel lateral |
 | ⌘I | Cambiar el panel lateral entre Terminal e IA |
@@ -129,6 +137,7 @@ Si faltan los secretos, la app se compila igual pero sin firmar.
 - `src-tauri/src/docker.rs`: panel de Docker.
 - `src-tauri/src/local.rs`: puertos en uso, archivos `.env` y logs en vivo.
 - `src/logview.ts`: visor de logs con filtros.
+- `src/palette.ts`, `src/snippets.ts`, `src/history.ts`: paleta, snippets e historial.
 - `src/session-state.ts`: estado de las sesiones de IA, sus puertos y el contexto @….
 - `src/agents.ts`, `src/ai-panel.ts`, `src/review.ts`, `src-tauri/src/agents.rs`: Espacio de IA (sesiones, copias aisladas, revisión de cambios).
 - `src/themes.ts`, `src/settings.ts`, `src/settings-panel.ts`: temas, temas propios y ajustes.

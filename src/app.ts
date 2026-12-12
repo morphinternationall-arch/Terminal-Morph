@@ -9,11 +9,15 @@ import { detectStatus, expandContext, isInside, sessionPorts, type ContextToken,
 import { Editor } from "./editor";
 import { Review } from "./review";
 import { LogViewer, LineSplitter } from "./logview";
-import { deserialize, serialize, workspaceStore, type SavedTab } from "./workspace";
+import { Palette, fillSnippet, snippetParams, type PaletteItem } from "./palette";
+import { HistoryStore, formatDuration, recordMarkdown } from "./history";
+import { snippetStore, type Snippet } from "./snippets";
+import { THEMES } from "./themes";
+import { deserialize, namedWorkspaces, serialize, workspaceStore, type NamedWorkspace, type SavedTab } from "./workspace";
 import { ArchiveStore } from "./archive";
 import { setLang, t } from "./i18n";
 import { Sidebar } from "./sidebar";
-import { formatMetrics, localUrl, shellQuote, tools, type Listener, type Metrics } from "./tools";
+import { baseName, formatMetrics, localUrl, shellQuote, tools, type Listener, type Metrics } from "./tools";
 import { applyUiTheme, resolveTheme } from "./themes";
 import { invoke } from "@tauri-apps/api/core";
 import type { Settings } from "./settings";
@@ -45,6 +49,8 @@ export class App {
   private editor: Editor;
   private review: Review;
   private logs: LogViewer;
+  private palette = new Palette();
+  private history = new HistoryStore();
   private aiPanel: AiPanel;
   private sessions: AgentSession[] = aiStore.sessions();
   private metricsTicks = 0;
@@ -71,10 +77,7 @@ export class App {
         this.tab?.focused.input(text);
       },
       openFile: (path) => void this.editor.open(path),
-      openSsh: (host, auto) => {
-        const pane = this.newTab(undefined, `ssh ${host}\r`);
-        if (auto) pane.watchSshPassword(host);
-      },
+      openSsh: (host, auto) => this.openSsh(host, auto),
       editorFiles: () => this.editor?.openFiles ?? [],
       archived: () => this.archive.list(),
       stashed: () => this.tabs.flatMap((tab, index) => (tab.stashed ? [{ index, name: this.tabName(tab), cwd: tab.focused.cwd, busy: leaves(tab.root).some((p) => Date.now() - p.lastOutput < 3000) }] : [])),
@@ -84,16 +87,7 @@ export class App {
         this.archive.remove(id);
         this.sidebar.render();
       },
-      openDockerLogs: (name) => {
-        this.editor.hide();
-        this.review.hide();
-        void this.logs.open({
-          title: name,
-          subtitle: t("docker logs -f · últimas 1000 líneas"),
-          start: (onLine) => tools.dockerLogs(name, onLine),
-          openInTerminal: () => this.newTab(undefined, `docker logs -f --tail 200 ${shellQuote(name)}\r`),
-        });
-      },
+      openDockerLogs: (name) => this.openDockerLogsFor(name),
     });
     this.logs = new LogViewer(this.panesHost, () => this.tab?.focused.focus());
     this.review = new Review(this.panesHost, {
@@ -140,6 +134,7 @@ export class App {
     document.getElementById("toggle-sidebar")!.addEventListener("click", () => this.sidebar.toggle());
     this.startMetrics();
     window.setTimeout(() => void this.portTick(), 800);
+    void tools.homeDir().then((h) => (this.home = h)).catch(() => {});
     this.applyLook(store.get());
     setLang(store.get().language);
     this.applyStaticTexts();
@@ -281,6 +276,7 @@ export class App {
       },
       onTitle: () => this.renderTabs(),
       onExit: (p) => this.closePane(p),
+      onRecord: (_p, r) => this.history.add(r),
     });
   }
 
@@ -877,7 +873,9 @@ export class App {
     const s = this.store.get();
     const m = isMac ? "⌘" : "Ctrl+Shift+";
     const left = document.createElement("span");
-    left.textContent = `${t(resolveTheme(s.theme, s.customThemes).name)} · ${s.fontFamily} ${s.fontSize}px   ·   ${t("{m}T pestaña  {m}D dividir  {m}B panel  {m}, ajustes", { m })}`;
+    const ws = namedWorkspaces.current();
+    const palette = isMac ? "⌘K" : "Ctrl+Shift+P";
+    left.textContent = `${ws ? `▣ ${ws} · ` : ""}${t(resolveTheme(s.theme, s.customThemes).name)} · ${s.fontFamily} ${s.fontSize}px   ·   ${t("{p} comandos", { p: palette })}  ${t("{m}T pestaña  {m}D dividir  {m}B panel  {m}, ajustes", { m })}`;
     const right = document.createElement("span");
     right.className = "metrics";
     right.textContent = this.metricsText;
@@ -887,7 +885,7 @@ export class App {
   // ---------- Atajos ----------
 
   private onKey(e: KeyboardEvent): void {
-    if (this.settingsPanel.isOpen()) return;
+    if (this.settingsPanel.isOpen() || this.palette.isOpen()) return;
     if (this.logs.isVisible() && e.key === "Escape") {
       this.logs.hide();
       e.preventDefault();
@@ -941,7 +939,11 @@ export class App {
     else if (k === "," || e.code === "Comma") this.settingsPanel.open();
     else if (k === "=" || k === "+" || e.code === "Equal" || e.code === "NumpadAdd") this.bumpFont(1);
     else if (k === "-" || e.code === "Minus" || e.code === "NumpadSubtract") this.bumpFont(-1);
+    // ⌘K paleta (en Mac); limpiar pasa a ⌘⇧K. En Windows: Ctrl+Shift+P paleta, Ctrl+Shift+K limpiar.
+    else if (is("k") && isMac && !e.shiftKey) this.openPalette();
     else if (is("k")) tab?.focused.clear();
+    else if (is("p")) this.openPalette();
+    else if (is("f") && e.shiftKey) this.openPalette(["history"]);
     else if (is("c") && tab?.focused.term.hasSelection()) void navigator.clipboard.writeText(tab.focused.term.getSelection());
     else handled = false; // ⌘V y demás siguen su camino normal
     if (handled) {
@@ -978,6 +980,272 @@ export class App {
         return pane.tapOutput((text) => split.push(text).forEach(onLine));
       },
     });
+  }
+
+  private openDockerLogsFor(name: string): void {
+    this.editor.hide();
+    this.review.hide();
+    void this.logs.open({
+      title: name,
+      subtitle: t("docker logs -f · últimas 1000 líneas"),
+      start: (onLine) => tools.dockerLogs(name, onLine),
+      openInTerminal: () => this.newTab(undefined, `docker logs -f --tail 200 ${shellQuote(name)}\r`),
+    });
+  }
+
+  private openSsh(host: string, auto: boolean): void {
+    const pane = this.newTab(undefined, `ssh ${host}\r`);
+    if (auto) pane.watchSshPassword(host);
+  }
+
+  // ---------- Paleta de comandos ----------
+
+  openPalette(active: string[] = []): void {
+    this.palette.open(() => this.paletteItems(), {
+      chips: [
+        { id: "history", label: t("Historial"), tag: "history" },
+        { id: "errors", label: t("Solo errores"), tag: "error" },
+        { id: "here", label: t("Esta carpeta"), tag: "here" },
+        { id: "snippets", label: t("Snippets"), tag: "snippet" },
+      ],
+      active,
+    });
+  }
+
+  /** Escribe un comando en el panel activo (con Enter si `run`). */
+  private typeCommand(cmd: string, run: boolean): void {
+    this.editor.hide();
+    this.review.hide();
+    this.logs.hide();
+    const p = this.tab?.focused;
+    if (!p) return;
+    p.input("\x15" + cmd + (run ? "\r" : ""));
+    p.focus();
+  }
+
+  private paletteItems(): PaletteItem[] {
+    const m = isMac ? "⌘" : "Ctrl+Shift+";
+    const items: PaletteItem[] = [];
+    const act = (id: string, title: string, run: () => void, shortcut?: string, keywords?: string) =>
+      items.push({ id: "a:" + id, category: t("Acción"), title, shortcut, keywords, boost: 1, run });
+    act("new-tab", t("Nueva pestaña"), () => void this.newTab(this.tab?.focused.cwd ?? undefined), `${m}T`, "new tab");
+    act("split", t("Dividir el panel"), () => this.split("row"), `${m}D`, "split");
+    act("stash", t("Ocultar esta pestaña"), () => this.stashTab(this.active), `${m}⇧H`.replace("Shift+⇧", "Shift+"), "hide");
+    act("archive", t("Archivar esta pestaña"), () => this.archiveTab(this.active), `${m}⇧A`.replace("Shift+⇧", "Shift+"), "archive");
+    act("clear", t("Limpiar la pantalla"), () => this.tab?.focused.clear(), isMac ? "⌘⇧K" : "Ctrl+Shift+K", "clear");
+    act("logs", t("Ver la salida como log"), () => this.openPaneLogs(), `${m}⇧L`.replace("Shift+⇧", "Shift+"), "log");
+    act("sidebar", t("Mostrar u ocultar el panel lateral"), () => this.sidebar.toggle(), `${m}B`, "sidebar");
+    act("ia", t("Modo IA del panel"), () => this.sidebar.showMode("ia"), `${m}I`, "ai");
+    act("settings", t("Ajustes"), () => this.settingsPanel.open(), `${m},`, "settings");
+    act("snippet-new", t("Nuevo snippet…"), () => this.snippetForm(), undefined, "snippet");
+    act("ws-save", t("Guardar espacio de trabajo…"), () => this.workspaceForm(), undefined, "workspace");
+    act("history-clear", t("Borrar el historial de comandos"), () => this.history.clear(), undefined, "history");
+
+    // Pestañas: visibles, ocultas y archivadas.
+    this.tabs.forEach((tab, i) => {
+      if (i === this.active) return;
+      items.push({
+        id: "t:" + tab.id,
+        category: tab.stashed ? t("Oculta") : t("Pestaña"),
+        title: this.tabName(tab),
+        subtitle: tab.focused.cwd ?? undefined,
+        boost: tab.stashed ? 3 : 4,
+        run: () => this.activate(i),
+      });
+    });
+    for (const a of this.archive.list()) {
+      items.push({ id: "ar:" + a.id, category: t("Archivada"), title: a.name, subtitle: t("Reabrir con su historial"), run: () => this.reopenArchived(a.id) });
+    }
+    // Sesiones de IA cerradas.
+    for (const s of this.sessions) {
+      if (this.tabs.some((x) => x.sessionId === s.id)) continue;
+      items.push({ id: "s:" + s.id, category: t("Sesión IA"), title: s.name, subtitle: s.cwd, run: () => this.openSession(s.id) });
+    }
+    for (const p of this.sidebar.projectList) {
+      items.push({ id: "p:" + p.path, category: t("Proyecto"), title: p.name, subtitle: p.path, boost: 2, run: () => void this.newTab(p.path) });
+    }
+    for (const host of this.sidebar.sshHosts) {
+      items.push({ id: "ssh:" + host, category: "SSH", title: `ssh ${host}`, run: () => this.openSsh(host, this.sidebar.hasSavedPassword(host)) });
+    }
+    for (const c of this.sidebar.dockerContainers) {
+      const running = c.state === "running";
+      items.push({ id: "dl:" + c.id, category: "Docker", title: t("Logs de {name}", { name: c.name }), subtitle: c.image, keywords: "docker logs", run: () => this.openDockerLogsFor(c.name) });
+      if (running) items.push({ id: "dx:" + c.id, category: "Docker", title: t("Terminal en {name}", { name: c.name }), subtitle: c.image, keywords: "docker exec shell", run: () => void this.newTab(undefined, `docker exec -it ${shellQuote(c.name)} sh -c 'command -v bash >/dev/null && exec bash || exec sh'\r`) });
+      items.push({ id: "ds:" + c.id, category: "Docker", title: running ? t("Detener {name}", { name: c.name }) : t("Arrancar {name}", { name: c.name }), subtitle: c.status, keywords: "docker start stop", run: () => this.sidebar.dockerRun(c.id, running ? "stop" : "start") });
+    }
+    const st = this.store.get();
+    for (const th of [...Object.values(THEMES), ...st.customThemes]) {
+      const current = st.theme === th.id;
+      items.push({ id: "th:" + th.id, category: t("Tema"), title: t("Tema: {name}", { name: t(th.name) }) + (current ? " ✓" : ""), keywords: "theme color", run: () => this.store.update({ theme: th.id }) });
+    }
+    for (const w of namedWorkspaces.list()) {
+      const current = namedWorkspaces.current() === w.name;
+      items.push({
+        id: "w:" + w.name,
+        category: t("Espacio"),
+        title: t("Espacio de trabajo: {name}", { name: w.name }) + (current ? " ✓" : ""),
+        subtitle: t("{n} pestañas", { n: w.tabs.length }),
+        keywords: "workspace",
+        boost: 2,
+        run: () => this.switchWorkspace(w),
+        remove: () => namedWorkspaces.remove(w.name),
+      });
+    }
+    // Snippets.
+    const snippets = snippetStore.list();
+    for (const sn of snippets) {
+      items.push({
+        id: "sn:" + sn.id,
+        category: t("Snippet"),
+        title: sn.name,
+        subtitle: sn.command,
+        tags: ["snippet"],
+        params: snippetParams(sn.command),
+        boost: 1,
+        run: (values, how) => this.typeCommand(fillSnippet(sn.command, values), !how.alt),
+        edit: () => this.snippetForm(sn),
+        remove: () => snippetStore.save(snippets.filter((x) => x.id !== sn.id)),
+      });
+    }
+    // Historial: lo más reciente primero, sin repetir el mismo comando en la misma carpeta.
+    const here = this.tab?.focused.cwd ?? null;
+    const seen = new Set<string>();
+    const hist = this.history.list();
+    let rank = 0;
+    for (let i = hist.length - 1; i >= 0; i--) {
+      const r = hist[i];
+      const key = r.command + "\0" + r.cwd;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const failed = r.exitCode !== null && r.exitCode !== 0;
+      const ago = this.timeAgo(r.startedAt);
+      items.push({
+        id: "h:" + i,
+        category: failed ? t("Falló · {n}", { n: r.exitCode! }) : t("Historial"),
+        title: r.command,
+        subtitle: [r.cwd ? baseName(r.cwd) : "", ago, formatDuration(r.durationMs)].filter(Boolean).join(" · "),
+        keywords: r.output.slice(-2000),
+        tags: ["history", ...(failed ? ["error"] : []), ...(here && r.cwd === here ? ["here"] : [])],
+        boost: -0.01 * rank++,
+        run: (_v, how) => {
+          if (how.shift) void navigator.clipboard?.writeText(recordMarkdown(r, this.home));
+          else this.typeCommand(r.command, !how.alt);
+        },
+      });
+    }
+    return items;
+  }
+
+  private home: string | null = null;
+
+  private timeAgo(at: number): string {
+    const s = Math.round((Date.now() - at) / 1000);
+    if (s < 60) return t("hace {n} s", { n: s });
+    if (s < 3600) return t("hace {n} min", { n: Math.round(s / 60) });
+    if (s < 86400) return t("hace {n} h", { n: Math.round(s / 3600) });
+    return t("hace {n} d", { n: Math.round(s / 86400) });
+  }
+
+  private snippetForm(sn?: Snippet): void {
+    const all = snippetStore.list();
+    this.palette.form({
+      title: sn ? t("Editar snippet") : t("Nuevo snippet"),
+      fields: [
+        { name: "name", label: t("Nombre"), value: sn?.name ?? "", placeholder: t("Ej. Logs de producción") },
+        { name: "command", label: t("Comando"), value: sn?.command ?? "", placeholder: "kubectl logs -f deploy/{{servicio}} -n {{entorno:staging}}", multiline: true },
+      ],
+      hint: t("Usa {{campo}} para lo que cambia cada vez, o {{campo:valor}} con un valor por omisión. ⌘↵ guarda."),
+      submit: t("Guardar"),
+      extra: sn ? { label: t("Borrar"), danger: true, run: () => { snippetStore.save(all.filter((x) => x.id !== sn.id)); this.openPalette(["snippets"]); } } : undefined,
+      onSubmit: (v) => {
+        const name = v.name.trim(), command = v.command.trim();
+        if (!name || !command) return;
+        const item = { id: sn?.id ?? newId(), name, command };
+        snippetStore.save(sn ? all.map((x) => (x.id === sn.id ? item : x)) : [...all, item]);
+        this.openPalette(["snippets"]);
+      },
+    });
+  }
+
+  // ---------- Espacios de trabajo con nombre ----------
+
+  private snapshot(name: string): NamedWorkspace {
+    return {
+      name,
+      updatedAt: Date.now(),
+      active: Math.max(0, this.active),
+      tabs: this.tabs.map((x) => this.savedTab(x)),
+      editorFiles: this.editor.openFiles.map((f) => f.path),
+      sidebar: { open: this.sidebar.isVisible(), mode: this.sidebar.isIaMode ? "ia" : "terminal" },
+    };
+  }
+
+  private workspaceForm(): void {
+    this.palette.form({
+      title: t("Guardar espacio de trabajo"),
+      fields: [{ name: "name", label: t("Nombre"), value: namedWorkspaces.current() ?? "", placeholder: t("Ej. Backend API") }],
+      hint: t("Guarda las pestañas (también las ocultas), sus divisiones y carpetas, los archivos abiertos en el editor y el panel lateral. Luego cambias entre espacios desde ⌘K."),
+      submit: t("Guardar"),
+      onSubmit: (v) => {
+        const name = v.name.trim().slice(0, 60);
+        if (!name) return;
+        namedWorkspaces.save(this.snapshot(name));
+        namedWorkspaces.setCurrent(name);
+        this.palette.close();
+        this.renderStatus();
+      },
+    });
+  }
+
+  /** Cambia a otro espacio: guarda el actual (si tiene nombre) y abre las pestañas del otro. */
+  private switchWorkspace(w: NamedWorkspace, keepRunning?: boolean): void {
+    const busy = this.tabs.filter((x) => leaves(x.root).some((p) => p.running) || !!x.sessionId);
+    if (keepRunning === undefined && busy.length) {
+      this.palette.form({
+        title: t("Cambiar a «{name}»", { name: w.name }),
+        fields: [],
+        hint: t("{n} pestañas tienen procesos corriendo o una sesión de IA: {list}", { n: busy.length, list: busy.map((x) => this.tabName(x)).join(", ") }),
+        submit: t("Cerrarlas y cambiar"),
+        extra: { label: t("Dejarlas ocultas y cambiar"), run: () => { this.palette.close(); this.switchWorkspace(w, true); } },
+        onSubmit: () => {
+          this.palette.close();
+          this.switchWorkspace(w, false);
+        },
+      });
+      return;
+    }
+    const current = namedWorkspaces.current();
+    if (current && current !== w.name) namedWorkspaces.save(this.snapshot(current));
+    const keep = new Set(keepRunning ? busy : []);
+    for (const tab of [...this.tabs]) {
+      if (keep.has(tab)) {
+        tab.stashed = true;
+        continue;
+      }
+      if (tab.sessionId) {
+        const pids = leaves(tab.root).map((p) => this.shellPids.get(p)).filter((x): x is number => x !== undefined);
+        if (pids.length) void tools.killSessionProcs(pids).catch(() => 0);
+      }
+      leaves(tab.root).forEach((p) => p.dispose());
+      tab.el.remove();
+    }
+    this.tabs = this.tabs.filter((x) => keep.has(x));
+    const offset = this.tabs.length;
+    this.restoring = true;
+    w.tabs.forEach((x) => this.restoreTab(x));
+    this.restoring = false;
+    namedWorkspaces.setCurrent(w.name);
+    if (!w.tabs.length) {
+      this.active = -1;
+      this.newTab();
+    } else if (this.tabs[offset + w.active]?.stashed) this.activateVisibleNear(offset + w.active);
+    else this.activate(offset + w.active);
+    for (const f of w.editorFiles) void this.editor.open(f).catch(() => {});
+    if (w.editorFiles.length) this.editor.hide();
+    this.sidebar.setVisible(w.sidebar.open);
+    if (w.sidebar.open) this.sidebar.showMode(w.sidebar.mode);
+    this.saveWorkspace();
+    this.renderStatus();
   }
 
   private cycleTab(delta: number): void {
