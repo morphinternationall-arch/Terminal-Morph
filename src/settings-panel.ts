@@ -1,8 +1,13 @@
 import {
   FONT_SIZE, FONT_WEIGHTS, INPUT_COLORS,
-  type BellStyle, type CursorStyle, type FontWeight, type InputColor, type MetricsShown, type Settings, type SettingsStore,
+  type BellStyle, type CursorStyle, type FontWeight, type InputColor, type MetricsShown, type PerfMode, type Settings, type SettingsStore,
 } from "./settings";
 import { LANGS, t, type Lang } from "./i18n";
+import { tools } from "./tools";
+
+/** Shells instalados (para sugerirlos en Ajustes). */
+let shellOptions: { name: string; path: string }[] = [];
+void tools.detectShells().then((l) => (shellOptions = l)).catch(() => {});
 import { customFrom, resolveTheme, THEME_IDS, type CustomTheme, type Theme } from "./themes";
 
 const FONTS = ["JetBrains Mono", "SF Mono", "Menlo", "Monaco", "Fira Code", "Cascadia Code"];
@@ -150,7 +155,9 @@ export class SettingsPanel {
         <label>${t("Idioma")}
           <select name="lang">${LANGS.map((l) => `<option value="${l.id}" ${l.id === s.language ? "selected" : ""}>${l.name}</option>`).join("")}</select>
         </label>
-        <label>${t("Shell")} <input name="shell" value="${attr(s.shell)}" placeholder="${t("El del sistema (p. ej. /bin/zsh)")}"></label>
+        <label>${t("Shell")} <input name="shell" list="shell-list" value="${attr(s.shell)}" placeholder="${t("El del sistema (p. ej. /bin/zsh)")}">
+          <datalist id="shell-list">${shellOptions.map((x) => `<option value="${attr(x.path)}">${attr(x.name)}</option>`).join("")}</datalist>
+        </label>
         <label>${t("Historial (líneas)")} <input name="scrollback" type="number" min="1000" max="100000" step="1000" value="${s.scrollback}"></label>
         <label>${t("Campana")}
           <select name="bell">${(["visual", "sound", "none"] as BellStyle[]).map((b) => `<option value="${b}" ${b === s.bell ? "selected" : ""}>${t({ visual: "Destello", sound: "Sonido", none: "Ninguna" }[b])}</option>`).join("")}</select>
@@ -163,6 +170,16 @@ export class SettingsPanel {
       <section><h3>${t("Barra inferior")}</h3><div class="checks inline">
         ${metric("cpu", "CPU")}${metric("gpu", "GPU")}${metric("ram", "RAM")}${metric("net", t("Red"))}
       </div></section>
+      <section class="grid2">
+        <label>${t("Rendimiento")}
+          <select name="perf">${(["auto", "normal", "ahorro"] as PerfMode[]).map((m) => `<option value="${m}" ${m === s.perfMode ? "selected" : ""}>${t({ auto: "Automático (ahorra con batería o carga alta)", normal: "Normal", ahorro: "Ahorro siempre" }[m])}</option>`).join("")}</select>
+        </label>
+        <label>${t("Canal de actualizaciones")} <input name="updateUrl" value="${attr(s.updateUrl)}" placeholder="https://…/latest.json"></label>
+      </section>
+      <section class="checks inline">
+        <button type="button" class="rv-btn" data-act="updates">${t("Buscar actualizaciones")}</button>
+        <button type="button" class="rv-btn" data-act="diagnostics">${t("Exportar diagnóstico")}</button>
+      </section>
       <p class="hint">${t("Atajos: ⌘T nueva pestaña · ⌘D dividir a la derecha · ⌘⇧D dividir abajo · ⌘W cerrar panel · ⌘⌥ flechas para moverte entre paneles · ⌘+ y ⌘− tamaño de letra")}</p>`;
   }
 
@@ -265,6 +282,15 @@ export class SettingsPanel {
       this.render(); // los textos de esta ventana cambian de idioma al momento
     });
     on<HTMLInputElement>("shell", "change", (el) => this.store.update({ shell: el.value.trim() }));
+    on<HTMLSelectElement>("perf", "change", (el) => this.store.update({ perfMode: el.value as PerfMode }));
+    on<HTMLInputElement>("updateUrl", "change", (el) => {
+      const v = el.value.trim();
+      if (v === "" || /^https:\/\/\S+$/.test(v)) this.store.update({ updateUrl: v });
+      else el.setCustomValidity(t("Debe empezar con https://"));
+      el.reportValidity();
+    });
+    f.querySelector('[data-act="updates"]')?.addEventListener("click", () => window.dispatchEvent(new Event("morph:check-updates")));
+    f.querySelector('[data-act="diagnostics"]')?.addEventListener("click", () => window.dispatchEvent(new Event("morph:diagnostics")));
     on<HTMLInputElement>("scrollback", "change", (el) => this.store.update({ scrollback: Number(el.value) }));
     on<HTMLSelectElement>("bell", "change", (el) => this.store.update({ bell: el.value as BellStyle }));
     on<HTMLInputElement>("meta", "change", (el) => this.store.update({ optionAsMeta: el.checked }));

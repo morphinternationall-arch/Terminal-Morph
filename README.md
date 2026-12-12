@@ -42,6 +42,12 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 - **Puertos en uso** en el panel lateral: qué proceso escucha en cada puerto local, en qué carpeta corre y su PID. Botón ↗ para abrirlo en el navegador, ✕ para terminarlo (pide confirmar con un segundo clic) y clic en la fila para abrir una terminal en su carpeta.
 - **Entorno (.env)**: al entrar a una carpeta con `.env`, `.env.local`, `.env.staging`… se listan sus variables con los valores ocultos (puedes mostrarlos). Avisa qué claves de `.env.example` faltan, y "Cargar" mete las variables de un archivo en la terminal activa sin imprimir sus valores.
 - **Visor de logs**: el botón ≡ de Docker abre `docker logs -f` en un visor con filtros (Todo, Errores, Avisos, Marcadas), búsqueda de texto, auto-scroll que se pausa al subir y clic para marcar líneas. ⌘⇧L abre el mismo visor sobre la salida de la pestaña activa (en vivo).
+- **Modo zen** (⌘⇧Enter, Windows: Ctrl+Shift+Enter): esconde pestañas, panel lateral y barra de estado para dejar solo la terminal. El mismo atajo lo quita.
+- **Perfil de rendimiento** (Ajustes › Terminal): Automático, Normal o Ahorro. En ahorro (o en automático cuando la laptop está con batería) las métricas se actualizan cada 6 s, el cursor deja de parpadear y nada se refresca si la ventana no tiene el foco.
+- **WebGL solo donde se ve**: las pestañas en segundo plano liberan su contexto WebGL y lo recuperan al volver; menos memoria de video con muchas pestañas.
+- **Shells detectados**: en Ajustes › Terminal el campo Shell sugiere los que hay instalados (zsh, bash, fish, nushell; en Windows PowerShell 7, Windows PowerShell, Git Bash, WSL y cmd).
+- **Exportar diagnóstico** (paleta › "Exportar diagnóstico"): versión, sistema, shells, herramientas encontradas y errores recientes en Markdown, sin rutas personales ni tokens. Se copia al portapapeles y se puede guardar.
+- **Canal de actualizaciones** (Ajustes › Terminal): una URL https a un JSON `{"version":"0.3.1","url":"https://…","notes":"…"}` (opcional `platforms: {"macos": {"url": …}, "windows": {…}}`). La app lo revisa al abrir y cada 24 h y muestra un aviso en la barra de estado si hay versión nueva.
 - **Idiomas**: español e inglés (Ajustes › Idioma). Para agregar otro, se traduce `src/i18n.ts`; un test avisa si falta alguna cadena.
 
 ## Atajos
@@ -61,6 +67,7 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 | ⌘⇧L | Ver la salida de la pestaña en el visor de logs |
 | ⌘K (Windows: Ctrl+Shift+P) | Paleta de comandos |
 | ⌘⇧F | Buscar en el historial de comandos |
+| ⌘⇧Enter | Modo zen |
 | ⌘⇧K | Limpiar la pantalla (antes ⌘K) |
 | Doble clic en una pestaña | Renombrarla |
 | ⌘B | Mostrar u ocultar el panel lateral |

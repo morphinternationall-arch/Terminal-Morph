@@ -43,7 +43,13 @@ export interface Settings {
   /** Shell propio (ruta o nombre); vacío = el del sistema. */
   shell: string;
   metrics: MetricsShown;
+  /** Rendimiento: "auto" ahorra cuando el equipo usa la batería o va muy cargado. */
+  perfMode: PerfMode;
+  /** Manifiesto JSON (https) donde buscar versiones nuevas; vacío = no buscar. */
+  updateUrl: string;
 }
+
+export type PerfMode = "auto" | "normal" | "ahorro";
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: "noche",
@@ -73,6 +79,8 @@ export const DEFAULT_SETTINGS: Settings = {
   copyOnSelect: false,
   shell: "",
   metrics: { cpu: true, gpu: true, ram: true, net: true },
+  perfMode: "auto",
+  updateUrl: "",
 };
 
 export const FONT_SIZE = { min: 9, max: 32 } as const;
@@ -122,6 +130,8 @@ export function sanitize(raw: unknown): Settings {
     s.metrics = { ...DEFAULT_SETTINGS.metrics };
     for (const k of ["cpu", "gpu", "ram", "net"] as const) if (typeof m[k] === "boolean") s.metrics[k] = m[k] as boolean;
   }
+  if (r.perfMode === "auto" || r.perfMode === "normal" || r.perfMode === "ahorro") s.perfMode = r.perfMode;
+  if (typeof r.updateUrl === "string" && (r.updateUrl === "" || /^https:\/\/\S+$/.test(r.updateUrl.trim()))) s.updateUrl = r.updateUrl.trim().slice(0, 300);
   if (typeof r.scrollback === "number" && Number.isFinite(r.scrollback)) s.scrollback = clamp(Math.round(r.scrollback), 1000, 100000);
   return s;
 }

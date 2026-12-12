@@ -5,6 +5,7 @@ mod proc;
 mod pty;
 mod secrets;
 mod shell_integration;
+mod system;
 mod tools;
 
 /// Desenfoque del fondo (vibrancy) en macOS; en otros sistemas no hace nada.
@@ -70,6 +71,11 @@ pub fn run() {
             local::logs_stop,
             local::kill_session_procs,
             local::context_snippet,
+            system::detect_shells,
+            system::on_battery,
+            system::diagnostics,
+            system::fetch_update_manifest,
+            system::open_external,
             set_blur,
         ])
         .build(tauri::generate_context!())
