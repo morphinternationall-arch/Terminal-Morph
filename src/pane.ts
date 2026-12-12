@@ -64,6 +64,8 @@ export class Pane {
   /** Última vez que el shell imprimió algo (para saber si un agente está trabajando). */
   lastOutput = 0;
   private decoder = new TextDecoder();
+  private taps = new Set<(text: string) => void>();
+  private tapDecoder = new TextDecoder();
 
   constructor(settings: Settings, private events: PaneEvents) {
     this.el.className = "pane";
@@ -160,6 +162,12 @@ export class Pane {
     }
   }
 
+  /** Recibe la salida cruda del shell (para el visor de logs). Devuelve con qué dejar de recibirla. */
+  tapOutput(fn: (text: string) => void): () => void {
+    this.taps.add(fn);
+    return () => this.taps.delete(fn);
+  }
+
   /** Al conectar por ssh, escribe la contraseña guardada la primera vez que se pida (máx. 60 s). */
   watchSshPassword(host: string): void {
     this.sshHost = host;
@@ -170,6 +178,10 @@ export class Pane {
   private onOutput(d: Uint8Array | string): void {
     this.term.write(d);
     this.lastOutput = Date.now();
+    if (this.taps.size) {
+      const text = typeof d === "string" ? d : this.tapDecoder.decode(d, { stream: true });
+      for (const fn of this.taps) fn(text);
+    }
     if (!this.sshHost) return;
     if (Date.now() > this.sshUntil) {
       this.sshHost = null;

@@ -31,6 +31,9 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
   - **Instrucciones guardadas**: un clic las escribe en la sesión activa.
   - Las sesiones se recuerdan; al reabrir una cerrada se retoma la conversación anterior (`claude --continue`, `codex resume --last`).
 - **Docker** en el panel lateral: tus contenedores agrupados por proyecto de compose, con arrancar, detener, reiniciar, ver logs y abrir una terminal dentro. Funciona con Docker Desktop, OrbStack, Colima o Rancher Desktop.
+- **Puertos en uso** en el panel lateral: qué proceso escucha en cada puerto local, en qué carpeta corre y su PID. Botón ↗ para abrirlo en el navegador, ✕ para terminarlo (pide confirmar con un segundo clic) y clic en la fila para abrir una terminal en su carpeta.
+- **Entorno (.env)**: al entrar a una carpeta con `.env`, `.env.local`, `.env.staging`… se listan sus variables con los valores ocultos (puedes mostrarlos). Avisa qué claves de `.env.example` faltan, y "Cargar" mete las variables de un archivo en la terminal activa sin imprimir sus valores.
+- **Visor de logs**: el botón ≡ de Docker abre `docker logs -f` en un visor con filtros (Todo, Errores, Avisos, Marcadas), búsqueda de texto, auto-scroll que se pausa al subir y clic para marcar líneas. ⌘⇧L abre el mismo visor sobre la salida de la pestaña activa (en vivo).
 - **Idiomas**: español e inglés (Ajustes › Idioma). Para agregar otro, se traduce `src/i18n.ts`; un test avisa si falta alguna cadena.
 
 ## Atajos
@@ -48,6 +51,7 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 | ⌘K | Limpiar la terminal (y el chat) |
 | ⌘⇧A | Archivar la pestaña (cierra sus procesos) |
 | ⌘⇧H | Ocultar la pestaña (sus procesos siguen) |
+| ⌘⇧L | Ver la salida de la pestaña en el visor de logs |
 | Doble clic en una pestaña | Renombrarla |
 | ⌘B | Mostrar u ocultar el panel lateral |
 | ⌘I | Cambiar el panel lateral entre Terminal e IA |
@@ -120,6 +124,8 @@ Si faltan los secretos, la app se compila igual pero sin firmar.
 - `src-tauri/src/secrets.rs`: contraseñas SSH en el Llavero.
 - `src/i18n.ts`: textos en inglés.
 - `src-tauri/src/docker.rs`: panel de Docker.
+- `src-tauri/src/local.rs`: puertos en uso, archivos `.env` y logs en vivo.
+- `src/logview.ts`: visor de logs con filtros.
 - `src/agents.ts`, `src/ai-panel.ts`, `src/review.ts`, `src-tauri/src/agents.rs`: Espacio de IA (sesiones, copias aisladas, revisión de cambios).
 - `src/themes.ts`, `src/settings.ts`, `src/settings-panel.ts`: temas, temas propios y ajustes.
 - `src/chat.ts`: vista de chat (lee las marcas OSC 133 / 1717 que pone la integración con el shell en `src-tauri/shell`).

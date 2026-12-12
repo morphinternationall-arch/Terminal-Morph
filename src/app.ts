@@ -7,11 +7,12 @@ import { agentCommand, ai, newId, store as aiStore, type AgentSession } from "./
 import { AiPanel, type NewSessionDraft, type SessionStatus } from "./ai-panel";
 import { Editor } from "./editor";
 import { Review } from "./review";
+import { LogViewer, LineSplitter } from "./logview";
 import { deserialize, serialize, workspaceStore, type SavedTab } from "./workspace";
 import { ArchiveStore } from "./archive";
 import { setLang, t } from "./i18n";
 import { Sidebar } from "./sidebar";
-import { formatMetrics, tools, type Metrics } from "./tools";
+import { formatMetrics, shellQuote, tools, type Metrics } from "./tools";
 import { applyUiTheme, resolveTheme } from "./themes";
 import { invoke } from "@tauri-apps/api/core";
 import type { Settings } from "./settings";
@@ -42,6 +43,7 @@ export class App {
   private sidebar: Sidebar;
   private editor: Editor;
   private review: Review;
+  private logs: LogViewer;
   private aiPanel: AiPanel;
   private sessions: AgentSession[] = aiStore.sessions();
   private metricsTicks = 0;
@@ -73,7 +75,18 @@ export class App {
         this.archive.remove(id);
         this.sidebar.render();
       },
+      openDockerLogs: (name) => {
+        this.editor.hide();
+        this.review.hide();
+        void this.logs.open({
+          title: name,
+          subtitle: t("docker logs -f · últimas 1000 líneas"),
+          start: (onLine) => tools.dockerLogs(name, onLine),
+          openInTerminal: () => this.newTab(undefined, `docker logs -f --tail 200 ${shellQuote(name)}\r`),
+        });
+      },
     });
+    this.logs = new LogViewer(this.panesHost, () => this.tab?.focused.focus());
     this.review = new Review(this.panesHost, {
       openFile: (path) => {
         this.review.hide();
@@ -279,6 +292,7 @@ export class App {
     this.editor?.hide();
     this.active = i;
     this.review?.hide();
+    this.logs?.hide();
     this.tabs.forEach((t, j) => t.el.classList.toggle("hidden", j !== i));
     this.renderLayout(this.tabs[i]);
     this.renderTabs();
@@ -663,6 +677,11 @@ export class App {
 
   private onKey(e: KeyboardEvent): void {
     if (this.settingsPanel.isOpen()) return;
+    if (this.logs.isVisible() && e.key === "Escape") {
+      this.logs.hide();
+      e.preventDefault();
+      return;
+    }
     if (this.review.isVisible() && e.key === "Escape") {
       this.review.hide();
       e.preventDefault();
@@ -696,6 +715,7 @@ export class App {
     else if (is("i")) this.sidebar.showMode(this.sidebar.isIaMode ? "terminal" : "ia");
     else if (is("a") && e.shiftKey) this.archiveTab(this.active);
     else if (is("h") && e.shiftKey) this.stashTab(this.active);
+    else if (is("l") && e.shiftKey) this.openPaneLogs();
     else if (is("w")) tab && this.closePane(tab.focused);
     else if (is("d")) this.split(e.shiftKey && isMac ? "column" : "row");
     else if (is("e") && !isMac) this.split("column");
@@ -728,6 +748,25 @@ export class App {
     else if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".cm-panel")) this.editor.hide();
     else return false;
     return true;
+  }
+
+  /** Visor de logs sobre la salida del panel activo (lo que ya hay y lo que vaya saliendo). */
+  private openPaneLogs(): void {
+    const pane = this.tab?.focused;
+    const tab = this.tab;
+    if (!pane || !tab) return;
+    if (this.logs.isVisible()) return this.logs.hide();
+    this.editor.hide();
+    this.review.hide();
+    void this.logs.open({
+      title: this.tabName(tab),
+      subtitle: t("Salida de la terminal, en vivo") + (pane.cwd ? ` · ${pane.cwd}` : ""),
+      start: (onLine) => {
+        pane.snapshot().split("\n").forEach(onLine);
+        const split = new LineSplitter();
+        return pane.tapOutput((text) => split.push(text).forEach(onLine));
+      },
+    });
   }
 
   private cycleTab(delta: number): void {

@@ -1,5 +1,5 @@
 /** Datos del panel lateral, desde Rust (o de ejemplo en el modo demostración). */
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./backend";
 import { t } from "./i18n";
 
@@ -29,6 +29,25 @@ const demoContainers: Container[] = [
   { id: "c2", name: "tienda-web-1", image: "node:22", state: "running", status: "Up 3 hours", ports: "0.0.0.0:3000->3000/tcp", project: "tienda" },
   { id: "c3", name: "redis", image: "redis:7", state: "exited", status: "Exited (0) 2 days ago", ports: "", project: "" },
 ];
+
+export interface Listener { port: number; addr: string; pid: number; name: string; cwd: string | null; cmd: string; ancestors: number[] }
+export interface EnvVar { key: string; value: string }
+export interface EnvFile { name: string; example: boolean; vars: EnvVar[] }
+export interface EnvInfo { dir: string; files: EnvFile[]; missing: string[] }
+let demoListeners: Listener[] = [
+  { port: 3000, addr: "*", pid: 4242, name: "node", cwd: "/demo", cmd: "node server.js", ancestors: [] },
+  { port: 5173, addr: "127.0.0.1", pid: 4300, name: "node", cwd: "/demo/.morph-worktrees/reintentos", cmd: "vite", ancestors: [] },
+  { port: 5432, addr: "*", pid: 88, name: "postgres", cwd: null, cmd: "postgres -D /usr/local/var/postgres", ancestors: [] },
+];
+const demoEnv: EnvInfo = {
+  dir: "/demo",
+  files: [
+    { name: ".env", example: false, vars: [{ key: "DATABASE_URL", value: "postgres://demo:secreto@localhost/tienda" }, { key: "API_KEY", value: "sk-demo-123456" }] },
+    { name: ".env.staging", example: false, vars: [{ key: "DATABASE_URL", value: "postgres://staging/tienda" }] },
+    { name: ".env.example", example: true, vars: [{ key: "DATABASE_URL", value: "" }, { key: "API_KEY", value: "" }, { key: "SENTRY_DSN", value: "" }] },
+  ],
+  missing: ["SENTRY_DSN"],
+};
 
 const demoTree: Record<string, Entry[]> = {
   "/demo": [
@@ -74,6 +93,30 @@ export const tools = {
     const c = demoContainers.find((x) => x.id === id);
     if (c) c.state = action === "stop" ? "exited" : "running";
     return Promise.resolve();
+  },
+  ports: (): Promise<Listener[]> => (isTauri() ? invoke("ports_list") : Promise.resolve(demoListeners.map((l) => ({ ...l })))),
+  portKill: (pid: number): Promise<void> => {
+    if (isTauri()) return invoke("ports_kill", { pid });
+    demoListeners = demoListeners.filter((l) => l.pid !== pid);
+    return Promise.resolve();
+  },
+  /** Abre http://localhost:… en el navegador (Rust solo acepta direcciones locales). */
+  openLocal: (url: string): Promise<void> => (isTauri() ? invoke("open_local_url", { url }) : Promise.resolve(void window.open(url, "_blank"))),
+  envScan: (dir: string): Promise<EnvInfo | null> =>
+    isTauri() ? invoke<EnvInfo>("env_scan", { dir }).catch(() => null) : Promise.resolve(dir === "/demo" ? demoEnv : null),
+  /** Sigue `docker logs -f`; devuelve con qué detenerlo. */
+  async dockerLogs(container: string, onLine: (line: string) => void): Promise<() => void> {
+    if (!isTauri()) {
+      const lines = ["2026-12-12 10:00:01 INFO  servidor escuchando en :3000", "2026-12-12 10:00:02 WARN  caché vacía, se reconstruye", "2026-12-12 10:00:03 ERROR no se pudo conectar a redis:6379", "2026-12-12 10:00:04 INFO  GET /api/productos 200 12ms"];
+      lines.forEach(onLine);
+      let n = 0;
+      const timer = window.setInterval(() => onLine(`2026-12-12 10:01:${String(n++ % 60).padStart(2, "0")} ${n % 7 === 0 ? "ERROR timeout en /api/pagos" : n % 5 === 0 ? "WARN  respuesta lenta 1200ms" : "INFO  GET /api/productos 200 9ms"}`), 700);
+      return () => clearInterval(timer);
+    }
+    const ch = new Channel<string>();
+    ch.onmessage = onLine;
+    const id = await invoke<number>("logs_docker", { container, tail: 1000, onLine: ch });
+    return () => void invoke("logs_stop", { id }).catch(() => {});
   },
   async pickFolder(): Promise<string | null> {
     if (!isTauri()) return "/demo";
@@ -124,4 +167,23 @@ export function formatMetrics(m: Metrics, show: { cpu: boolean; gpu: boolean; ra
   if (show.ram) parts.push(`RAM ${gb(m.mem_used)}/${gb(m.mem_total)} GB`);
   if (show.net) parts.push(`↓ ${formatRate(m.net_rx)}  ↑ ${formatRate(m.net_tx)}`);
   return parts.join("   ");
+}
+
+/** Dirección para abrir un puerto local en el navegador. */
+export const localUrl = (port: number) => `http://localhost:${port}`;
+
+/** Oculta un valor secreto dejando ver solo el principio. */
+export function maskValue(v: string): string {
+  if (!v) return "";
+  if (v.length <= 4) return "••••";
+  return v.slice(0, 2) + "•".repeat(Math.min(12, v.length - 2));
+}
+
+/** Comando que carga un archivo .env en el shell sin imprimir sus valores. */
+export function envLoadCommand(file: string, windows: boolean): string {
+  if (windows) {
+    const f = `'${file.replace(/'/g, "''")}'`;
+    return `Get-Content ${f} | ForEach-Object { if ($_ -match '^\\s*(?:export\\s+)?([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(.*)$') { Set-Item "env:$($matches[1])" ($matches[2].Trim().Trim('"').Trim("'")) } }`;
+  }
+  return `set -a; . ./${shellQuote(file)}; set +a`;
 }
