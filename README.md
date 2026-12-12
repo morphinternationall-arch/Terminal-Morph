@@ -56,7 +56,6 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 | ⌘⇧[ y ⌘⇧], o Ctrl+Tab | Pestaña anterior / siguiente |
 | ⌘⌥ + flechas | Moverse entre paneles |
 | ⌘+ / ⌘− / ⌘0 | Tamaño de letra |
-| ⌘K | Limpiar la terminal (y el chat) |
 | ⌘⇧A | Archivar la pestaña (cierra sus procesos) |
 | ⌘⇧H | Ocultar la pestaña (sus procesos siguen) |
 | ⌘⇧L | Ver la salida de la pestaña en el visor de logs |
