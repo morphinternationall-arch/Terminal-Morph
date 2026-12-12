@@ -10,9 +10,12 @@
  */
 import type { IBuffer, IBufferCell, IBufferLine, IMarker, Terminal } from "@xterm/xterm";
 import { t } from "./i18n";
+import { recordMarkdown } from "./history";
 
 const MAX_LINES = 5000;
 const MAX_BUBBLES = 400;
+/** Desde cuántas líneas una salida cuenta como "larga". */
+const LONG_OUTPUT = 30;
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -104,18 +107,49 @@ export function bufferHtml(buf: IBuffer, start: number, end: number): { html: st
   return { html, lines: out.length };
 }
 
+export type ChatFilter = "all" | "errors" | "long";
+
 export class ChatLog {
   readonly el = document.createElement("div");
+  private bar = document.createElement("div");
+  private filter: ChatFilter = "all";
+  private block: HTMLElement | null = null;
+  private cmdCwd: string | null = null;
+  /** Para copiar en Markdown: carpeta de inicio (para escribir ~). */
+  home: string | null = null;
   private command = "";
   private started = 0;
   private outStart: IMarker | undefined;
   private running = false;
   private seenPrompt = false;
 
-  constructor(private term: Terminal, private onRerun: (cmd: string) => void, private onRunning: (running: boolean) => void) {
+  constructor(private term: Terminal, private onRerun: (cmd: string) => void, private onRunning: (running: boolean) => void, private cwdOf: () => string | null = () => null) {
     this.el.className = "chat-log";
     this.el.setAttribute("role", "log");
     this.el.setAttribute("aria-live", "polite");
+    this.bar.className = "chat-filter";
+    this.bar.hidden = true;
+    this.renderBar();
+    this.el.append(this.bar);
+  }
+
+  private renderBar(): void {
+    const opts: [ChatFilter, string][] = [["all", t("Todos")], ["errors", t("Solo errores")], ["long", t("Salida larga")]];
+    this.bar.replaceChildren(...opts.map(([f, label]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.setAttribute("aria-pressed", String(this.filter === f));
+      b.addEventListener("click", () => this.setFilter(f));
+      return b;
+    }));
+  }
+
+  setFilter(f: ChatFilter): void {
+    this.filter = f;
+    this.el.classList.toggle("f-errors", f === "errors");
+    this.el.classList.toggle("f-long", f === "long");
+    this.renderBar();
   }
 
   /** Marca A: hay un prompt nuevo. Si `active`, limpia la zona de escritura. */
@@ -148,8 +182,12 @@ export class ChatLog {
     this.running = true;
     this.started = performance.now();
     this.outStart = this.term.registerMarker(0);
+    this.cmdCwd = this.cwdOf();
     if (/^\s*(clear|reset)\b/.test(this.command)) this.clear();
-    else if (this.command) this.addCommand(this.command);
+    else if (this.command) {
+      this.block = this.newBlock();
+      this.addCommand(this.command);
+    }
     this.onRunning(true);
   }
 
@@ -163,17 +201,59 @@ export class ChatLog {
     this.outStart?.dispose();
     this.outStart = undefined;
     const end = buf.baseY + buf.cursorY + (buf.cursorX > 0 ? 1 : 0);
-    const { html } = bufferHtml(buf, start, end);
-    const secs = (performance.now() - this.started) / 1000;
+    const { html, lines } = bufferHtml(buf, start, end);
+    const ms = performance.now() - this.started;
+    const secs = ms / 1000;
     const meta: string[] = [];
     if (code !== null && code !== 0) meta.push(`<span class="chat-exit">${esc(t("código {n}", { n: code }))}</span>`);
     if (secs >= 1) meta.push(`<span>${secs < 60 ? secs.toFixed(1) + " s" : Math.round(secs / 60) + " min"}</span>`);
-    if (html || meta.length) this.add("out", html, meta.join(""), code !== null && code !== 0);
+    const failed = code !== null && code !== 0;
+    const block = this.block;
+    if (block) {
+      block.classList.toggle("failed", failed);
+      block.classList.toggle("long", lines >= LONG_OUTPUT);
+    }
+    if (html || meta.length) {
+      const row = this.add("out", html, meta.join(""), failed);
+      if (this.command) {
+        const cmd = this.command, cwd = this.cmdCwd;
+        const copy = document.createElement("button");
+        copy.type = "button";
+        copy.className = "chat-copy";
+        copy.textContent = t("Copiar como Markdown");
+        copy.title = t("Comando, carpeta, código y salida, listos para pegar en un chat de IA o un issue");
+        copy.addEventListener("click", () => {
+          const output = row.querySelector(".chat-bubble")?.textContent ?? "";
+          void navigator.clipboard?.writeText(recordMarkdown({ command: cmd, cwd, exitCode: code, durationMs: ms, output }, this.home)).then(() => {
+            copy.textContent = t("Copiado ✓");
+            setTimeout(() => (copy.textContent = t("Copiar como Markdown")), 1500);
+          });
+        });
+        let metaEl = row.querySelector(".chat-meta");
+        if (!metaEl) {
+          metaEl = document.createElement("div");
+          metaEl.className = "chat-meta";
+          row.append(metaEl);
+        }
+        metaEl.append(copy);
+      }
+    }
+    this.block = null;
     this.command = "";
   }
 
   clear(): void {
-    this.el.replaceChildren();
+    this.el.replaceChildren(this.bar);
+    this.bar.hidden = true;
+    this.block = null;
+  }
+
+  private newBlock(): HTMLElement {
+    const b = document.createElement("div");
+    b.className = "chat-block";
+    this.append(b, this.el);
+    this.bar.hidden = false;
+    return b;
   }
 
   /** Las burbujas como texto plano (para archivar la pestaña). */
@@ -194,20 +274,22 @@ export class ChatLog {
     b.title = t("Clic: volver a escribir este comando");
     b.addEventListener("click", () => this.onRerun(cmd));
     row.appendChild(b);
-    this.append(row);
+    this.append(row, this.block ?? this.el);
   }
 
-  private add(kind: "out", html: string, meta = "", failed = false): void {
+  private add(kind: "out", html: string, meta = "", failed = false): HTMLElement {
     const row = document.createElement("div");
     row.className = `chat-msg ${kind}${failed ? " failed" : ""}`;
     row.innerHTML = (html ? `<pre class="chat-bubble">${html}</pre>` : "") + (meta ? `<div class="chat-meta">${meta}</div>` : "");
-    this.append(row);
+    this.append(row, this.block ?? this.newBlock());
+    return row;
   }
 
-  private append(row: HTMLElement): void {
+  private append(row: HTMLElement, parent: HTMLElement): void {
     const atBottom = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 40;
-    this.el.appendChild(row);
-    while (this.el.childElementCount > MAX_BUBBLES) this.el.firstElementChild?.remove();
+    parent.appendChild(row);
+    // La barra de filtros es el primer hijo: no se borra.
+    while (this.el.childElementCount > MAX_BUBBLES + 1) this.el.children[1]?.remove();
     if (atBottom) this.el.scrollTop = this.el.scrollHeight;
   }
 }

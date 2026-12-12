@@ -55,3 +55,52 @@ export const workspaceStore = {
   load: (): SavedWorkspace | null => parseWorkspace(localStorage.getItem(KEY)),
   save: (w: SavedWorkspace) => localStorage.setItem(KEY, JSON.stringify(w)),
 };
+
+// ---------- Espacios de trabajo con nombre ----------
+
+/** Un espacio de trabajo con nombre: pestañas (visibles y ocultas), panel lateral y archivos abiertos. */
+export interface NamedWorkspace extends SavedWorkspace {
+  name: string;
+  updatedAt: number;
+  editorFiles: string[];
+  sidebar: { open: boolean; mode: "terminal" | "ia" };
+}
+
+const NAMED_KEY = "terminal-morph.workspaces.v1";
+const CURRENT_KEY = "terminal-morph.workspace-current.v1";
+
+export function parseNamed(raw: string | null): NamedWorkspace[] {
+  try {
+    const v = JSON.parse(raw ?? "[]");
+    if (!Array.isArray(v)) return [];
+    return v.flatMap((w) => {
+      const name = typeof w?.name === "string" ? w.name.trim().slice(0, 60) : "";
+      const base = parseWorkspace(JSON.stringify(w));
+      if (!name || !base) return [];
+      return [{
+        ...base,
+        name,
+        updatedAt: Number(w.updatedAt) || 0,
+        editorFiles: Array.isArray(w.editorFiles) ? w.editorFiles.filter((f: unknown) => typeof f === "string").slice(0, 30) : [],
+        sidebar: { open: w.sidebar?.open !== false, mode: w.sidebar?.mode === "ia" ? "ia" : "terminal" },
+      } satisfies NamedWorkspace];
+    }).slice(0, 30);
+  } catch {
+    return [];
+  }
+}
+
+export const namedWorkspaces = {
+  list: (): NamedWorkspace[] => parseNamed(localStorage.getItem(NAMED_KEY)),
+  save(w: NamedWorkspace): void {
+    const all = this.list().filter((x) => x.name.toLowerCase() !== w.name.toLowerCase());
+    all.push(w);
+    localStorage.setItem(NAMED_KEY, JSON.stringify(all));
+  },
+  remove(name: string): void {
+    localStorage.setItem(NAMED_KEY, JSON.stringify(this.list().filter((x) => x.name !== name)));
+    if (this.current() === name) this.setCurrent(null);
+  },
+  current: (): string | null => localStorage.getItem(CURRENT_KEY),
+  setCurrent: (name: string | null) => (name ? localStorage.setItem(CURRENT_KEY, name) : localStorage.removeItem(CURRENT_KEY)),
+};

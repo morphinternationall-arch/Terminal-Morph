@@ -28,7 +28,11 @@ export interface PaneEvents {
   onCwd(p: Pane): void;
   onTitle(p: Pane): void;
   onExit(p: Pane): void;
+  /** Terminó un comando (para el historial global). */
+  onRecord?(p: Pane, r: CommandRecord): void;
 }
+
+let homePromise: Promise<string | null> | null = null;
 
 let audio: AudioContext | null = null;
 
@@ -98,12 +102,14 @@ export class Pane {
       macOptionClickForcesSelection: true,
       ...Pane.termOptions(settings),
     });
-    this.chat = new ChatLog(this.term, (cmd) => this.rerun(cmd), (running) => this.el.classList.toggle("running", running));
+    this.chat = new ChatLog(this.term, (cmd) => this.rerun(cmd), (running) => this.el.classList.toggle("running", running), () => this.cwd);
     this.el.append(this.chat.el, this.host);
     // Un clic en el chat (sin seleccionar texto) vuelve a la zona de escritura.
     this.chat.el.addEventListener("mouseup", (e) => {
       if (!(e.target as HTMLElement).closest("button") && !window.getSelection()?.toString()) this.focus();
     });
+    homePromise ??= tools.homeDir().catch(() => null);
+    void homePromise.then((h) => (this.chat.home = h));
     this.applyLayoutVars(settings);
     this.term.loadAddon(this.fitAddon);
     this.term.loadAddon(new WebLinksAddon());
@@ -220,10 +226,16 @@ export class Pane {
     if (this.pendingCmd) {
       this.history.push({ command: this.pendingCmd, cwd: this.cwd, startedAt: this.cmdStarted, durationMs: Date.now() - this.cmdStarted, exitCode: code, output });
       if (this.history.length > MAX_RECORDS) this.history.shift();
+      this.events.onRecord?.(this, this.history[this.history.length - 1]);
     }
     this.lastExit = code;
     this.pendingCmd = "";
     this.cmdStarted = 0;
+  }
+
+  /** ¿Hay un comando corriendo ahora? (según las marcas del shell) */
+  get running(): boolean {
+    return this.cmdStarted > 0;
   }
 
   /** El último comando que falló (para @last-error). */

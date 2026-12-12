@@ -2,7 +2,7 @@ import type { AiPanel } from "./ai-panel";
 import { getLang, t } from "./i18n";
 import { layoutGraph, type GraphRow } from "./graph";
 import type { ArchivedTab } from "./archive";
-import { baseName, envLoadCommand, localUrl, maskValue, shellQuote, tools, type Commit, type DockerInfo, type Entry, type EnvInfo, type GitStatus, type Listener } from "./tools";
+import { baseName, envLoadCommand, localUrl, maskValue, shellQuote, tools, type Commit, type Container, type DockerInfo, type Entry, type EnvInfo, type GitStatus, type Listener } from "./tools";
 
 export interface SidebarHost {
   /** Abre una pestaña nueva, opcionalmente en una carpeta y con un comando. */
@@ -204,6 +204,23 @@ export class Sidebar {
     this.portsKey = key;
     if (this.confirmKill !== null && !list.some((l) => l.pid === this.confirmKill)) this.confirmKill = null;
     if (!this.el.contains(document.activeElement) || !(document.activeElement instanceof HTMLInputElement)) this.renderTerminal();
+  }
+
+  /** Para la paleta de comandos. */
+  get projectList(): readonly Project[] {
+    return this.projects;
+  }
+  get sshHosts(): readonly string[] {
+    return this.hosts;
+  }
+  hasSavedPassword(host: string): boolean {
+    return this.savedHosts.has(host);
+  }
+  get dockerContainers(): readonly Container[] {
+    return this.docker?.containers ?? [];
+  }
+  dockerRun(id: string, action: "start" | "stop" | "restart"): void {
+    void this.dockerDo(id, action);
   }
 
   /** Procesos escuchando en puertos (para el panel y las sesiones de IA). */
