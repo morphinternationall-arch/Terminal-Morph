@@ -444,4 +444,9 @@ export const EN: Record<string, string> = {
   "ahorro": "saver",
   "Automático (ahorra con batería o carga alta)": "Automatic (saves on battery or high load)",
   "Ahorro siempre": "Always save",
+  "Contraseña: no se muestra": "Password: hidden",
+  "{enter} envía al proceso · Ctrl+C lo detiene": "{enter} sends to the process · Ctrl+C stops it",
+  "{enter} ejecuta · ⇧{enter} nueva línea · ↑↓ historial · Tab completa": "{enter} runs · ⇧{enter} new line · ↑↓ history · Tab completes",
+  "Escribe para responder al proceso…": "Type to answer the process…",
+  "Escribe un comando…": "Type a command…",
 };
