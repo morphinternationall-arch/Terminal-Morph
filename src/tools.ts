@@ -118,6 +118,17 @@ export const tools = {
     const id = await invoke<number>("logs_docker", { container, tail: 1000, onLine: ch });
     return () => void invoke("logs_stop", { id }).catch(() => {});
   },
+  /** PID del shell de cada panel. */
+  ptyPids: (ids: number[]): Promise<Record<number, number>> =>
+    isTauri() ? invoke("pty_pids", { ids }) : Promise.resolve(Object.fromEntries(ids.map((id) => [id, 4000 + id]))),
+  /** Termina los procesos de una sesión (y los que queden dentro de su copia aislada). */
+  killSessionProcs: (pids: number[], dir?: string): Promise<number> =>
+    isTauri() ? invoke("kill_session_procs", { pids, dir: dir ?? null }) : Promise.resolve(0),
+  /** Texto para @git-diff, @git-status o @tree. */
+  contextSnippet: (dir: string, kind: "git-diff" | "git-status" | "tree"): Promise<string> =>
+    isTauri()
+      ? invoke("context_snippet", { dir, kind })
+      : Promise.resolve(kind === "tree" ? "README.md\nsrc/main.ts\nsrc/retry.ts" : kind === "git-status" ? "## main\n M src/retry.ts" : "diff --git a/src/retry.ts b/src/retry.ts\n-const RETRIES = 10;\n+export const MAX_RETRIES = 5;"),
   async pickFolder(): Promise<string | null> {
     if (!isTauri()) return "/demo";
     const { open } = await import("@tauri-apps/plugin-dialog");

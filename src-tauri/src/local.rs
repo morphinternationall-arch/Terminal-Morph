@@ -206,6 +206,184 @@ pub fn open_local_url(url: String) -> Result<(), String> {
     r.map(|_| ()).map_err(|e| e.to_string())
 }
 
+// ---------- Árbol de procesos ----------
+
+/// Hijos, nietos… de `roots` (sin incluir a los propios `roots`).
+pub fn descendants(parents: &HashMap<u32, u32>, roots: &[u32]) -> Vec<u32> {
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (&pid, &pp) in parents {
+        children.entry(pp).or_default().push(pid);
+    }
+    let mut out = vec![];
+    let mut stack: Vec<u32> = roots.to_vec();
+    let mut seen: HashSet<u32> = roots.iter().copied().collect();
+    while let Some(p) = stack.pop() {
+        for &c in children.get(&p).map(|v| v.as_slice()).unwrap_or(&[]) {
+            if seen.insert(c) {
+                out.push(c);
+                stack.push(c);
+            }
+        }
+    }
+    out
+}
+
+/// ¿`path` está dentro de `dir`? (compara por componentes, no por texto)
+fn inside(path: &Path, dir: &Path) -> bool {
+    path.starts_with(dir)
+}
+
+/// Termina los procesos de una sesión: `pids` (los shells de sus paneles) y
+/// todos sus descendientes, más (si se da `dir`, que debe ser una copia
+/// aislada en `.morph-worktrees`) los procesos que quedaron corriendo dentro
+/// de esa carpeta aunque se hayan separado del árbol (servidores con nohup…).
+/// Primero SIGTERM; a los 1.5 s, SIGKILL a los que sigan vivos.
+#[tauri::command(async)]
+pub fn kill_session_procs(pids: Vec<u32>, dir: Option<String>) -> Result<u32, String> {
+    let dir = dir.filter(|d| d.contains(".morph-worktrees")).map(std::path::PathBuf::from);
+    let mut sys = System::new().map_err(|e| e.to_string())?;
+    let kind = if dir.is_some() { ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always) } else { ProcessRefreshKind::nothing() };
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+    let me = std::process::id();
+    // Nunca tocar a Terminal Morph ni a sus padres.
+    let mut protected: HashSet<u32> = HashSet::from([me]);
+    let mut cur = sys.process(Pid::from_u32(me)).and_then(|p| p.parent());
+    while let Some(p) = cur {
+        if !protected.insert(p.as_u32()) {
+            break;
+        }
+        cur = sys.process(p).and_then(|x| x.parent());
+    }
+    let parents: HashMap<u32, u32> = sys.processes().iter().filter_map(|(pid, p)| p.parent().map(|pp| (pid.as_u32(), pp.as_u32()))).collect();
+    let roots: Vec<u32> = pids.into_iter().filter(|p| !protected.contains(p)).collect();
+    // Orden: de las hojas hacia la raíz (los hijos reciben la señal antes que su padre).
+    let mut targets: Vec<u32> = descendants(&parents, &roots);
+    targets.reverse();
+    targets.extend(&roots);
+    if let Some(d) = &dir {
+        let strays: Vec<u32> = sys.processes().iter().filter(|(_, p)| p.cwd().is_some_and(|c| inside(c, d))).map(|(pid, _)| pid.as_u32()).collect();
+        for pid in strays {
+            if !targets.contains(&pid) {
+                let mut sub = descendants(&parents, &[pid]);
+                sub.reverse();
+                targets.extend(sub);
+                targets.push(pid);
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    targets.retain(|p| !protected.contains(p) && seen.insert(*p));
+    // Se recuerda la hora de inicio para no matar a un proceso nuevo que reciclara el PID.
+    let started: Vec<(u32, u64)> = targets
+        .iter()
+        .filter_map(|&p| sys.process(Pid::from_u32(p)).map(|x| (p, x.start_time())))
+        .collect();
+    for &(p, _) in &started {
+        if let Some(x) = sys.process(Pid::from_u32(p)) {
+            if x.kill_with(sysinfo::Signal::Term).is_none() {
+                x.kill(); // Windows: no hay SIGTERM
+            }
+        }
+    }
+    let n = started.len() as u32;
+    if n > 0 {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let Ok(mut sys) = System::new() else { return };
+            let pids: Vec<Pid> = started.iter().map(|(p, _)| Pid::from_u32(*p)).collect();
+            sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, ProcessRefreshKind::nothing());
+            for (p, t) in started {
+                if let Some(x) = sys.process(Pid::from_u32(p)) {
+                    if x.start_time() == t {
+                        x.kill();
+                    }
+                }
+            }
+        });
+    }
+    Ok(n)
+}
+
+// ---------- Contexto para los agentes ----------
+
+fn git_text(dir: &str, args: &[&str]) -> String {
+    crate::proc::quiet(crate::tools::git_binary())
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+/// Recorta un texto largo dejando aviso de cuánto se quitó.
+pub fn clip(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut cut = max;
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}\n… ({} bytes más recortados)", &text[..cut], text.len() - cut)
+}
+
+/// Lo que se mete en una instrucción con @git-diff, @git-status o @tree.
+#[tauri::command(async)]
+pub fn context_snippet(dir: String, kind: String) -> Result<String, String> {
+    match kind.as_str() {
+        "git-diff" => {
+            let mut d = git_text(&dir, &["diff", "HEAD", "--stat", "--patch", "--no-color"]);
+            let untracked = git_text(&dir, &["ls-files", "--others", "--exclude-standard"]);
+            if !untracked.trim().is_empty() {
+                d.push_str("\n# Archivos nuevos sin seguimiento:\n");
+                d.push_str(&untracked);
+            }
+            Ok(clip(d.trim(), 60_000))
+        }
+        "git-status" => Ok(clip(git_text(&dir, &["status", "--short", "--branch"]).trim(), 20_000)),
+        "tree" => {
+            let files = git_text(&dir, &["ls-files", "--cached", "--others", "--exclude-standard"]);
+            let list: Vec<String> = if files.trim().is_empty() {
+                // No es repo de git: dos niveles de carpetas.
+                let mut out = vec![];
+                walk(Path::new(&dir), Path::new(&dir), 0, &mut out);
+                out
+            } else {
+                files.lines().map(String::from).collect()
+            };
+            let n = list.len();
+            let mut text = list.into_iter().take(800).collect::<Vec<_>>().join("\n");
+            if n > 800 {
+                text.push_str(&format!("\n… y {} archivos más", n - 800));
+            }
+            Ok(text)
+        }
+        _ => Err(format!("contexto desconocido: @{kind}")),
+    }
+}
+
+fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = rd.filter_map(|e| e.ok()).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name == "node_modules" || name == "target" {
+            continue;
+        }
+        let path = e.path();
+        let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+        let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        out.push(if is_dir { format!("{rel}/") } else { rel });
+        if is_dir && depth < 1 && out.len() < 800 {
+            walk(root, &path, depth + 1, out);
+        }
+    }
+}
+
 // ---------- Archivos .env ----------
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -406,6 +584,35 @@ mod tests {
         assert!(!is_local_url("http://localhost.evil.com:80"));
         assert!(!is_local_url("file:///etc/passwd"));
         assert!(!is_local_url("http://localhost:3000/\" & calc"));
+    }
+
+    #[test]
+    fn arbol_de_procesos() {
+        let parents = HashMap::from([(2, 1), (3, 2), (4, 2), (5, 99), (6, 3)]);
+        let mut d = descendants(&parents, &[2]);
+        d.sort();
+        assert_eq!(d, vec![3, 4, 6]);
+        assert!(descendants(&parents, &[7]).is_empty());
+    }
+
+    #[test]
+    fn recorta_sin_romper_letras() {
+        assert_eq!(clip("hola", 10), "hola");
+        let c = clip("ñññññ", 3);
+        assert!(c.starts_with("ñ\n…"));
+    }
+
+    #[test]
+    fn mata_un_hijo_y_su_nieto() {
+        if cfg!(windows) {
+            return;
+        }
+        let mut child = std::process::Command::new("sh").args(["-c", "sleep 30 & sleep 30; wait"]).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let n = kill_session_procs(vec![child.id()], None).unwrap();
+        assert!(n >= 3, "debió terminar sh y sus dos sleep, terminó {n}");
+        let st = child.wait().unwrap();
+        assert!(!st.success());
     }
 
     #[test]

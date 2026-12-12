@@ -31,6 +31,9 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
   - **Instrucciones guardadas**: un clic las escribe en la sesión activa.
   - Las sesiones se recuerdan; al reabrir una cerrada se retoma la conversación anterior (`claude --continue`, `codex resume --last`).
 - **Docker** en el panel lateral: tus contenedores agrupados por proyecto de compose, con arrancar, detener, reiniciar, ver logs y abrir una terminal dentro. Funciona con Docker Desktop, OrbStack, Colima o Rancher Desktop.
+- **Sesiones de IA más claras**: cada pestaña de sesión muestra su estado (trabajando, esperando aprobación, con error, cambios listos o en espera) con un punto de color; si un agente pide permiso mientras ves otra pestaña, la suya se ilumina. Botón "Revisar N" directo en la pestaña cuando hay archivos cambiados, y badges `:PUERTO` con los servidores que levantó la sesión (clic para abrir en el navegador, × para detenerlo).
+- **Cierre limpio**: al cerrar una sesión de IA se terminan todos sus procesos (de los hijos hacia arriba, primero SIGTERM y a los 1.5 s SIGKILL), también los que quedaron corriendo dentro de su copia aislada. Si algo sobrevive, el panel IA ofrece "Forzar cierre".
+- **Contexto en las instrucciones guardadas**: `@git-diff`, `@git-status`, `@tree` y `@last-error` (el último comando que falló y su salida) se reemplazan por su contenido al enviarlas. Una instrucción puede ser solo de un proyecto.
 - **Puertos en uso** en el panel lateral: qué proceso escucha en cada puerto local, en qué carpeta corre y su PID. Botón ↗ para abrirlo en el navegador, ✕ para terminarlo (pide confirmar con un segundo clic) y clic en la fila para abrir una terminal en su carpeta.
 - **Entorno (.env)**: al entrar a una carpeta con `.env`, `.env.local`, `.env.staging`… se listan sus variables con los valores ocultos (puedes mostrarlos). Avisa qué claves de `.env.example` faltan, y "Cargar" mete las variables de un archivo en la terminal activa sin imprimir sus valores.
 - **Visor de logs**: el botón ≡ de Docker abre `docker logs -f` en un visor con filtros (Todo, Errores, Avisos, Marcadas), búsqueda de texto, auto-scroll que se pausa al subir y clic para marcar líneas. ⌘⇧L abre el mismo visor sobre la salida de la pestaña activa (en vivo).
@@ -126,6 +129,7 @@ Si faltan los secretos, la app se compila igual pero sin firmar.
 - `src-tauri/src/docker.rs`: panel de Docker.
 - `src-tauri/src/local.rs`: puertos en uso, archivos `.env` y logs en vivo.
 - `src/logview.ts`: visor de logs con filtros.
+- `src/session-state.ts`: estado de las sesiones de IA, sus puertos y el contexto @….
 - `src/agents.ts`, `src/ai-panel.ts`, `src/review.ts`, `src-tauri/src/agents.rs`: Espacio de IA (sesiones, copias aisladas, revisión de cambios).
 - `src/themes.ts`, `src/settings.ts`, `src/settings-panel.ts`: temas, temas propios y ajustes.
 - `src/chat.ts`: vista de chat (lee las marcas OSC 133 / 1717 que pone la integración con el shell en `src-tauri/shell`).

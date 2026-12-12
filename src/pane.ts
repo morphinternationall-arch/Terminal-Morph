@@ -1,4 +1,4 @@
-import { Terminal } from "@xterm/xterm";
+import { Terminal, type IMarker } from "@xterm/xterm";
 import { t } from "./i18n";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
@@ -8,6 +8,20 @@ import { ChatLog } from "./chat";
 import { fontStack, type Settings } from "./settings";
 import { resolveTheme, terminalTheme } from "./themes";
 import { isPasswordPrompt, parseOsc7, tools } from "./tools";
+
+/** Un comando que corrió en el panel (según las marcas del shell). */
+export interface CommandRecord {
+  command: string;
+  cwd: string | null;
+  startedAt: number;
+  durationMs: number;
+  exitCode: number | null;
+  /** Salida en texto plano (recortada). */
+  output: string;
+}
+
+const MAX_RECORDS = 200;
+const MAX_OUTPUT = 20_000;
 
 export interface PaneEvents {
   onFocus(p: Pane): void;
@@ -65,6 +79,13 @@ export class Pane {
   lastOutput = 0;
   private decoder = new TextDecoder();
   private taps = new Set<(text: string) => void>();
+  /** Comandos que corrieron aquí, del más viejo al más nuevo. */
+  readonly history: CommandRecord[] = [];
+  /** Código del último comando terminado (null mientras corre uno o si no se sabe). */
+  lastExit: number | null = null;
+  private pendingCmd = "";
+  private cmdMarker: IMarker | undefined;
+  private cmdStarted = 0;
   private tapDecoder = new TextDecoder();
 
   constructor(settings: Settings, private events: PaneEvents) {
@@ -105,12 +126,21 @@ export class Pane {
         this.marks = true;
         this.el.classList.toggle("chat", this.chatActive());
         this.chat.prompt(this.chatActive());
-      } else if (kind === "C") this.chat.begin(this.chatActive());
-      else if (kind === "D") this.chat.finish(arg === undefined || arg === "" ? null : Number(arg) || 0);
+      } else if (kind === "C") {
+        this.beginRecord();
+        this.chat.begin(this.chatActive());
+      } else if (kind === "D") {
+        const code = arg === undefined || arg === "" ? null : Number(arg) || 0;
+        this.endRecord(code);
+        this.chat.finish(code);
+      }
       return true;
     });
     this.term.parser.registerOscHandler(1717, (data) => {
-      if (data.startsWith("cmd;")) this.chat.setCommand(data.slice(4));
+      if (data.startsWith("cmd;")) {
+        this.pendingCmd = data.slice(4).trim();
+        this.chat.setCommand(data.slice(4));
+      }
       return true;
     });
     this.term.buffer.onBufferChange((b) => {
@@ -160,6 +190,59 @@ export class Pane {
     } catch (e) {
       this.term.write(`\x1b[31m${t("No se pudo iniciar el shell: {e}", { e: String(e) })}\x1b[0m\r\n`);
     }
+  }
+
+  private beginRecord(): void {
+    this.cmdMarker?.dispose();
+    this.cmdMarker = this.term.registerMarker(0);
+    this.cmdStarted = Date.now();
+    this.lastExit = null;
+  }
+
+  private endRecord(code: number | null): void {
+    if (!this.cmdStarted) return;
+    const buf = this.term.buffer.normal;
+    const start = this.cmdMarker && !this.cmdMarker.isDisposed ? this.cmdMarker.line : buf.baseY + buf.cursorY;
+    const end = buf.baseY + buf.cursorY;
+    const lines: string[] = [];
+    for (let y = start; y <= end && y < buf.length; y++) {
+      const line = buf.getLine(y);
+      if (!line) continue;
+      const text = line.translateToString(true);
+      if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
+      else lines.push(text);
+    }
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    let output = lines.join("\n");
+    if (output.length > MAX_OUTPUT) output = "…\n" + output.slice(-MAX_OUTPUT);
+    this.cmdMarker?.dispose();
+    this.cmdMarker = undefined;
+    if (this.pendingCmd) {
+      this.history.push({ command: this.pendingCmd, cwd: this.cwd, startedAt: this.cmdStarted, durationMs: Date.now() - this.cmdStarted, exitCode: code, output });
+      if (this.history.length > MAX_RECORDS) this.history.shift();
+    }
+    this.lastExit = code;
+    this.pendingCmd = "";
+    this.cmdStarted = 0;
+  }
+
+  /** El último comando que falló (para @last-error). */
+  lastFailed(): CommandRecord | null {
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const r = this.history[i];
+      if (r.exitCode !== null && r.exitCode !== 0) return r;
+    }
+    return null;
+  }
+
+  /** Últimas líneas visibles de la pantalla (para ver si un agente pide permiso). */
+  screenTail(n = 14): string {
+    const buf = this.term.buffer.active;
+    const end = buf.baseY + this.term.rows;
+    const out: string[] = [];
+    for (let y = Math.max(0, end - n); y < end; y++) out.push(buf.getLine(y)?.translateToString(true) ?? "");
+    while (out.length && !out[out.length - 1].trim()) out.pop();
+    return out.join("\n");
   }
 
   /** Recibe la salida cruda del shell (para el visor de logs). Devuelve con qué dejar de recibirla. */

@@ -92,12 +92,8 @@ export class Sidebar {
     });
     this.setupResize();
     void this.refreshDocker();
-    void this.refreshPorts();
     window.setInterval(() => {
-      if (this.mode === "terminal" && this.isVisible() && !document.hidden) {
-        void this.refreshDocker();
-        void this.refreshPorts();
-      }
+      if (this.mode === "terminal" && this.isVisible() && !document.hidden) void this.refreshDocker();
     }, 5000);
     void tools.homeDir().then((home) => {
       if (!this.cwd && home) this.setCwd(home);
@@ -188,7 +184,12 @@ export class Sidebar {
     if (!this.el.contains(document.activeElement) || !(document.activeElement instanceof HTMLInputElement)) this.renderTerminal();
   }
 
-  private async refreshPorts(): Promise<void> {
+  /** ¿Se ve la lista de puertos? (si no, solo se revisan cuando hay sesiones de IA) */
+  get wantsPorts(): boolean {
+    return this.mode === "terminal" && this.isVisible();
+  }
+
+  async refreshPorts(): Promise<void> {
     let list: Listener[] = [];
     try {
       list = await tools.ports();
