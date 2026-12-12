@@ -3,8 +3,9 @@ import { AGENT_NAMES, ai, newId, store, type AgentId, type AgentSession, type Pe
 import { t } from "./i18n";
 import { h } from "./sidebar";
 import { baseName } from "./tools";
+import { CONTEXT_TOKENS, isInside, type SessionStatus } from "./session-state";
 
-export type SessionStatus = "trabajando" | "en espera" | "cerrada";
+export type { SessionStatus };
 
 export interface NewSessionDraft {
   name: string;
@@ -22,8 +23,12 @@ export interface AiHost {
   openSession(id: string): void;
   reviewSession(id: string): void;
   closeSession(id: string, removeWorktree: boolean): Promise<void>;
-  /** Escribe texto en la sesión (o terminal) activa, sin Enter. */
-  sendText(text: string): void;
+  /** Escribe texto en la sesión (o terminal) activa, sin Enter (con los @… ya resueltos). */
+  sendText(text: string): Promise<void>;
+  /** Carpeta del proyecto de la sesión activa (para las instrucciones de cada proyecto). */
+  contextDir(): string | null;
+  /** Termina procesos que quedaron vivos al cerrar una sesión. */
+  forceKill(pids: number[]): Promise<void>;
   /** Carpetas sugeridas: la actual y los proyectos. */
   folders(): { label: string; path: string }[];
   pickFolder(): Promise<string | null>;
@@ -38,6 +43,7 @@ export class AiPanel {
   private confirmClose: string | null = null;
   private error = "";
   private changeCounts = new Map<string, number>();
+  private notice: { text: string; pids: number[] } | null = null;
 
   constructor(private host: AiHost, private rerender: () => void) {
     void ai.detect().then((a) => {
@@ -69,9 +75,26 @@ export class AiPanel {
     });
   }
 
+  /** Aviso sobre procesos que sobrevivieron al cerrar una sesión. */
+  setNotice(n: { text: string; pids: number[] } | null): void {
+    this.notice = n;
+  }
+
   render(): HTMLElement[] {
     const list = this.host.sessions();
-    const out: HTMLElement[] = [this.sessionsSection(list)];
+    const out: HTMLElement[] = [];
+    if (this.notice) {
+      const n = this.notice;
+      const force = h("button", { class: "sb-btn danger" }, t("Forzar cierre"));
+      force.addEventListener("click", () => void this.host.forceKill(n.pids));
+      const dismiss = h("button", { class: "sb-btn" }, t("Ignorar"));
+      dismiss.addEventListener("click", () => {
+        this.notice = null;
+        this.rerender();
+      });
+      out.push(h("section", { class: "sb-section" }, h("p", { class: "sb-warn" }, n.text), h("div", { class: "sb-pass-btns ai-notice" }, force, dismiss)));
+    }
+    out.push(this.sessionsSection(list));
     const active = list.find((x) => x.active);
     if (active) out.push(this.configSection(active.session));
     out.push(this.promptsSection(), this.agentsSection());
@@ -250,12 +273,18 @@ export class AiPanel {
 
   private promptsSection(): HTMLElement {
     const box = h("div", { class: "sb-list" });
+    const dir = this.host.contextDir();
     for (const p of this.prompts) {
+      if (p.project && !(dir && isInside(dir, p.project))) continue;
       if (this.editingPrompt === p.id) {
         box.append(this.promptForm(p));
         continue;
       }
-      const row = h("button", { class: "sb-row", title: `${p.text}\n\n${t("Clic: escribirla en la sesión activa")}` }, h("span", { class: "sb-name" }, p.title));
+      const tokens = CONTEXT_TOKENS.filter((k) => p.text.includes("@" + k));
+      const row = h("button", { class: "sb-row", title: `${p.text}\n\n${t("Clic: escribirla en la sesión activa")}${tokens.length ? "\n" + t("Se agrega: {list}", { list: tokens.map((k) => "@" + k).join(", ") }) : ""}` },
+        h("span", { class: "sb-name" }, p.title),
+        p.project ? h("span", { class: "sb-count", title: p.project }, baseName(p.project)) : null,
+        tokens.length ? h("span", { class: "sb-count" }, tokens.map((k) => "@" + k).join(" ")) : null);
       const edit = h("span", { class: "sb-del", role: "button", "aria-label": t("Editar {name}", { name: p.title }), title: t("Editar") }, "✎");
       edit.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -263,7 +292,7 @@ export class AiPanel {
         this.rerender();
       });
       row.append(edit);
-      row.addEventListener("click", () => this.host.sendText(p.text));
+      row.addEventListener("click", () => void this.host.sendText(p.text));
       box.append(row);
     }
     if (this.editingPrompt === "new") box.append(this.promptForm({ id: newId(), title: "", text: "" }, true));
@@ -284,6 +313,30 @@ export class AiPanel {
     title.value = p.title;
     const text = h("textarea", { rows: "4", placeholder: t("Texto que se escribe en la sesión"), "aria-label": t("Texto") });
     text.value = p.text;
+    const tokenHelp: Record<string, string> = {
+      "git-diff": t("Los cambios sin commit (diff)"),
+      "git-status": t("Qué archivos cambiaron"),
+      tree: t("La lista de archivos del proyecto"),
+      "last-error": t("El último comando que falló y su salida"),
+    };
+    const chips = h("div", { class: "ai-chips" }, h("span", { class: "sb-muted" }, t("Agregar contexto:")));
+    for (const k of CONTEXT_TOKENS) {
+      const c = h("button", { type: "button", class: "ai-chip mono", title: tokenHelp[k] }, "@" + k);
+      c.addEventListener("click", () => {
+        const at = text.selectionStart ?? text.value.length;
+        const ins = (at > 0 && !/\s$/.test(text.value.slice(0, at)) ? " " : "") + "@" + k + " ";
+        text.setRangeText(ins, at, text.selectionEnd ?? at, "end");
+        text.focus();
+      });
+      chips.append(c);
+    }
+    const dir = this.host.contextDir();
+    const projectBox = h("input", { type: "checkbox" });
+    projectBox.checked = !!p.project;
+    const projectPath = p.project ?? dir ?? "";
+    const projectRow = projectPath
+      ? h("label", { class: "ai-check" }, projectBox, h("span", {}, t("Solo en {name}", { name: baseName(projectPath) }), h("small", {}, projectPath)))
+      : null;
     const save = h("button", { class: "sb-btn primary", type: "submit" }, t("Guardar"));
     const cancel = h("button", { class: "sb-btn", type: "button" }, t("Cancelar"));
     const del = isNew ? null : h("button", { class: "sb-btn", type: "button" }, t("Borrar"));
@@ -300,11 +353,11 @@ export class AiPanel {
       this.prompts = this.prompts.filter((x) => x.id !== p.id);
       done();
     });
-    const form = h("form", { class: "ai-form ai-prompt-form" }, title, text, h("div", { class: "sb-pass-btns" }, save, cancel, del));
+    const form = h("form", { class: "ai-form ai-prompt-form" }, title, text, chips, projectRow, h("div", { class: "sb-pass-btns" }, save, cancel, del));
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       if (!title.value.trim() || !text.value.trim()) return;
-      const item = { id: p.id, title: title.value.trim(), text: text.value };
+      const item: SavedPrompt = { id: p.id, title: title.value.trim(), text: text.value, ...(projectRow && projectBox.checked ? { project: projectPath } : {}) };
       this.prompts = isNew ? [...this.prompts, item] : this.prompts.map((x) => (x.id === p.id ? item : x));
       done();
     });

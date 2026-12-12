@@ -38,6 +38,7 @@ pub fn run() {
             pty::pty_resize,
             pty::pty_kill,
             pty::default_shell,
+            pty::pty_pids,
             tools::list_dir,
             tools::git_status,
             tools::ssh_hosts,
@@ -67,6 +68,8 @@ pub fn run() {
             local::env_scan,
             local::logs_docker,
             local::logs_stop,
+            local::kill_session_procs,
+            local::context_snippet,
             set_blur,
         ])
         .build(tauri::generate_context!())

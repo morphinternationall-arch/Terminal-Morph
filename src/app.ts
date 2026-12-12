@@ -4,7 +4,8 @@ import { Pane } from "./pane";
 import { DEFAULT_SETTINGS, FONT_SIZE, SettingsStore } from "./settings";
 import { SettingsPanel } from "./settings-panel";
 import { agentCommand, ai, newId, store as aiStore, type AgentSession } from "./agents";
-import { AiPanel, type NewSessionDraft, type SessionStatus } from "./ai-panel";
+import { AiPanel, type NewSessionDraft } from "./ai-panel";
+import { detectStatus, expandContext, isInside, sessionPorts, type ContextToken, type SessionStatus } from "./session-state";
 import { Editor } from "./editor";
 import { Review } from "./review";
 import { LogViewer, LineSplitter } from "./logview";
@@ -12,7 +13,7 @@ import { deserialize, serialize, workspaceStore, type SavedTab } from "./workspa
 import { ArchiveStore } from "./archive";
 import { setLang, t } from "./i18n";
 import { Sidebar } from "./sidebar";
-import { formatMetrics, shellQuote, tools, type Metrics } from "./tools";
+import { formatMetrics, localUrl, shellQuote, tools, type Listener, type Metrics } from "./tools";
 import { applyUiTheme, resolveTheme } from "./themes";
 import { invoke } from "@tauri-apps/api/core";
 import type { Settings } from "./settings";
@@ -47,6 +48,14 @@ export class App {
   private aiPanel: AiPanel;
   private sessions: AgentSession[] = aiStore.sessions();
   private metricsTicks = 0;
+  /** PID del shell de cada panel (para saber qué puertos y procesos son de cada sesión). */
+  private shellPids = new WeakMap<Pane, number>();
+  /** Archivos cambiados por sesión. */
+  private changeCounts = new Map<string, number>();
+  /** Último estado de cada sesión (para avisar cuando pide permiso). */
+  private lastStatus = new Map<string, SessionStatus>();
+  /** Sesiones que pidieron permiso mientras no se veían. */
+  private attention = new Set<string>();
   private metricsText = "";
 
   constructor(private store: SettingsStore) {
@@ -108,15 +117,20 @@ export class App {
           }
         },
         closeSession: (id, rm) => this.closeSession(id, rm),
-        sendText: (text) => {
+        sendText: async (text) => {
           this.editor.hide();
           this.review.hide();
           const p = this.tab?.focused;
-          if (p) {
-            p.term.paste(text);
-            p.focus();
-          }
+          if (!p) return;
+          const full = await this.withContext(text, this.currentSession()?.cwd ?? p.cwd ?? this.sidebar.currentCwd);
+          p.term.paste(full);
+          p.focus();
         },
+        contextDir: () => {
+          const s = this.currentSession();
+          return s?.worktree?.root ?? s?.cwd ?? this.sidebar.currentCwd;
+        },
+        forceKill: (pids) => this.forceKill(pids),
         folders: () => this.sidebar.folders(),
         pickFolder: () => this.sidebar.pickFolder(),
       },
@@ -125,6 +139,7 @@ export class App {
     this.sidebar.setAiPanel(this.aiPanel);
     document.getElementById("toggle-sidebar")!.addEventListener("click", () => this.sidebar.toggle());
     this.startMetrics();
+    window.setTimeout(() => void this.portTick(), 800);
     this.applyLook(store.get());
     setLang(store.get().language);
     this.applyStaticTexts();
@@ -314,8 +329,153 @@ export class App {
   private sessionStatus(s: AgentSession): SessionStatus {
     const tab = this.tabs.find((t) => t.sessionId === s.id);
     if (!tab) return "cerrada";
-    const last = Math.max(...leaves(tab.root).map((p) => p.lastOutput));
-    return Date.now() - last < 2500 ? "trabajando" : "en espera";
+    const panes = leaves(tab.root);
+    const last = Math.max(...panes.map((p) => p.lastOutput));
+    // El primer panel es el del agente.
+    const agent = panes[0];
+    return detectStatus({
+      open: true,
+      busy: Date.now() - last < 2500,
+      tail: agent.screenTail(),
+      lastExit: agent.lastExit,
+      changes: this.changeCounts.get(s.id),
+    });
+  }
+
+  private currentSession(): AgentSession | undefined {
+    const id = this.tab?.sessionId;
+    return id ? this.sessions.find((x) => x.id === id) : undefined;
+  }
+
+  /** Cambia @git-diff, @git-status, @tree y @last-error por su contenido. */
+  private withContext(text: string, dir: string | null | undefined): Promise<string> {
+    return expandContext(text, async (k: ContextToken) => {
+      if (k === "last-error") {
+        const panes = [this.tab?.focused, ...this.allPanes()].filter((p): p is Pane => !!p);
+        const fails = panes.map((p) => p.lastFailed()).filter((r) => !!r).sort((a, b) => b!.startedAt - a!.startedAt);
+        const r = fails[0];
+        if (!r) return t("(no hay comandos fallidos recientes)");
+        return `$ ${r.command}\n# ${r.cwd ?? ""} · exit ${r.exitCode}\n${r.output}`;
+      }
+      if (!dir) throw new Error(t("sin carpeta"));
+      return tools.contextSnippet(dir, k);
+    });
+  }
+
+  /** Procesos escuchando en puertos que pertenecen a una pestaña. */
+  private tabPorts(tab: Tab): Listener[] {
+    const s = tab.sessionId ? this.sessions.find((x) => x.id === tab.sessionId) : undefined;
+    const pids = leaves(tab.root).map((p) => this.shellPids.get(p)).filter((x): x is number => x !== undefined);
+    return sessionPorts(this.sidebar.listeners, pids, s?.worktree?.path);
+  }
+
+  /** PIDs de los shells de una pestaña (se piden a Rust la primera vez). */
+  private async tabPids(tab: Tab): Promise<number[]> {
+    await this.loadPids(leaves(tab.root));
+    return leaves(tab.root).map((p) => this.shellPids.get(p)).filter((x): x is number => x !== undefined);
+  }
+
+  private async loadPids(panes: Pane[]): Promise<void> {
+    const missing = panes.filter((p) => p.ptyId !== null && !this.shellPids.has(p));
+    if (!missing.length) return;
+    const map = await tools.ptyPids(missing.map((p) => p.ptyId!)).catch(() => ({}) as Record<number, number>);
+    for (const p of missing) {
+      const pid = map[p.ptyId!];
+      if (pid) this.shellPids.set(p, pid);
+    }
+  }
+
+  private async forceKill(pids: number[]): Promise<void> {
+    for (const pid of pids) await tools.portKill(pid).catch(() => {});
+    await this.portTick(true);
+    this.aiPanel.setNotice(null);
+    this.sidebar.render();
+  }
+
+  private portsBusy = false;
+  /** Puertos cada 3 s, solo si hay sesiones de IA abiertas o se ve la lista de puertos. */
+  private async portTick(force = false): Promise<void> {
+    const sessionTabs = this.tabs.filter((t) => t.sessionId);
+    if (this.portsBusy || (!force && !sessionTabs.length && !this.sidebar.wantsPorts) || document.hidden) return;
+    this.portsBusy = true;
+    try {
+      await this.loadPids(sessionTabs.flatMap((t) => leaves(t.root)));
+      await this.sidebar.refreshPorts();
+      this.updateTabBadges();
+    } finally {
+      this.portsBusy = false;
+    }
+  }
+
+  /** Estado, puertos y cambios de las pestañas de IA, sin redibujar la barra. */
+  private updateTabBadges(): void {
+    for (const el of this.tabbar.querySelectorAll<HTMLElement>(".tab")) {
+      const tab = this.tabs[Number(el.dataset.index)];
+      if (tab) this.fillBadges(el, tab);
+    }
+  }
+
+  private fillBadges(el: HTMLElement, tab: Tab): void {
+    const box = el.querySelector<HTMLElement>(".tab-badges");
+    if (!box) return;
+    const s = tab.sessionId ? this.sessions.find((x) => x.id === tab.sessionId) : undefined;
+    const parts: HTMLElement[] = [];
+    if (s) {
+      const status = this.sessionStatus(s);
+      const prev = this.lastStatus.get(s.id);
+      this.lastStatus.set(s.id, status);
+      const isActive = this.tab === tab;
+      if (status === "esperando aprobación" && prev !== undefined && prev !== status && !isActive) this.attention.add(s.id);
+      if (isActive || status !== "esperando aprobación") this.attention.delete(s.id);
+      el.classList.toggle("attention", this.attention.has(s.id));
+      const dot = el.querySelector(".tab-state");
+      dot?.setAttribute("data-status", status);
+      dot?.setAttribute("title", t(status));
+      const n = this.changeCounts.get(s.id) ?? 0;
+      if (n > 0 && status !== "trabajando") {
+        const b = document.createElement("span");
+        b.className = "tab-badge review";
+        b.setAttribute("role", "button");
+        b.textContent = t("Revisar {n}", { n });
+        b.title = t("Revisar los {n} archivos que cambió la sesión", { n });
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.editor.hide();
+          void this.review.open(s);
+        });
+        parts.push(b);
+      }
+    }
+    const ports = this.tabPorts(tab);
+    for (const l of ports.slice(0, 2)) {
+      const b = document.createElement("span");
+      b.className = "tab-badge port";
+      b.setAttribute("role", "button");
+      b.title = `${localUrl(l.port)} · ${l.name} · PID ${l.pid}\n${t("Clic: abrir en el navegador")}`;
+      b.textContent = `:${l.port}`;
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void tools.openLocal(localUrl(l.port)).catch(() => {});
+      });
+      const x = document.createElement("span");
+      x.className = "tab-badge-x";
+      x.textContent = "×";
+      x.title = t("Detener el proceso de :{port}", { port: l.port });
+      x.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void tools.portKill(l.pid).catch(() => {}).then(() => this.portTick(true));
+      });
+      b.append(x);
+      parts.push(b);
+    }
+    if (ports.length > 2) {
+      const more = document.createElement("span");
+      more.className = "tab-badge port";
+      more.textContent = `+${ports.length - 2}`;
+      more.title = ports.slice(2).map((l) => `:${l.port} ${l.name}`).join("\n");
+      parts.push(more);
+    }
+    box.replaceChildren(...parts);
   }
 
   private async startSession(d: NewSessionDraft): Promise<void> {
@@ -342,7 +502,8 @@ export class App {
     };
     this.sessions.push(s);
     this.saveSessions();
-    this.openSessionTab(s, d.prompt, false);
+    const prompt = await this.withContext(d.prompt, s.cwd);
+    this.openSessionTab(s, prompt, false);
   }
 
   private openSessionTab(s: AgentSession, prompt: string, resume: boolean): void {
@@ -363,8 +524,33 @@ export class App {
   private async closeSession(id: string, removeWorktree: boolean): Promise<void> {
     const s = this.sessions.find((x) => x.id === id);
     if (!s) return;
-    if (removeWorktree && s.worktree) await ai.removeWorktree(s.worktree);
-    for (let i = this.tabs.length - 1; i >= 0; i--) if (this.tabs[i].sessionId === id) this.closeTab(i);
+    // 1. Terminar todos sus procesos (servidores, watchers…), de los hijos hacia arriba.
+    const pids = (await Promise.all(this.tabs.filter((x) => x.sessionId === id).map((x) => this.tabPids(x)))).flat();
+    await tools.killSessionProcs(pids, s.worktree?.path).catch(() => 0);
+    // 2. Cerrar las pestañas (y sus PTY).
+    for (let i = this.tabs.length - 1; i >= 0; i--) if (this.tabs[i].sessionId === id) this.closeTab(i, true);
+    // 3. Borrar la copia aislada y su rama.
+    if (removeWorktree && s.worktree) {
+      await new Promise((r) => setTimeout(r, 300));
+      await ai.removeWorktree(s.worktree);
+    }
+    this.changeCounts.delete(id);
+    this.lastStatus.delete(id);
+    // 4. Si algo siguió escuchando en un puerto desde esa carpeta, avisar.
+    const dir = s.worktree?.path;
+    if (dir) {
+      window.setTimeout(async () => {
+        await this.portTick(true);
+        const left = this.sidebar.listeners.filter((l) => l.cwd && isInside(l.cwd, dir));
+        if (left.length) {
+          this.aiPanel.setNotice({
+            text: t("Siguen procesos de «{name}»: {list}", { name: s.name, list: left.map((l) => `${l.name} :${l.port}`).join(", ") }),
+            pids: left.map((l) => l.pid),
+          });
+          this.sidebar.render();
+        }
+      }, 2000);
+    }
     if (this.review.current?.id === id) this.review.hide();
     this.sessions = this.sessions.filter((x) => x !== s);
     this.saveSessions();
@@ -374,13 +560,24 @@ export class App {
   private countsBusy = false;
   /** Cuántos archivos cambió la sesión activa (para el botón «Revisar cambios»). */
   private refreshChangeCounts(): void {
-    const id = this.tab?.sessionId;
-    const s = id && this.sessions.find((x) => x.id === id);
-    if (!s || this.countsBusy || !this.sidebar.isIaMode) return;
+    if (this.countsBusy) return;
+    // Sesiones con pestaña abierta que no están imprimiendo (mientras trabajan, los archivos cambian a cada rato).
+    const list = this.sessions.filter((s) => {
+      const tab = this.tabs.find((x) => x.sessionId === s.id);
+      return tab && Date.now() - Math.max(...leaves(tab.root).map((p) => p.lastOutput)) > 2500;
+    });
+    if (!list.length) return;
     this.countsBusy = true;
-    void ai.changes(s.cwd, s.worktree?.base)
-      .then((c) => this.sidebar.liveUpdate(new Map([[s.id, c.length]])))
-      .catch(() => {})
+    void (async () => {
+      for (const s of list) {
+        const c = await ai.changes(s.cwd, s.worktree?.base).catch(() => null);
+        if (c) this.changeCounts.set(s.id, c.length);
+      }
+    })()
+      .then(() => {
+        this.sidebar.liveUpdate(this.changeCounts);
+        this.updateTabBadges();
+      })
       .finally(() => (this.countsBusy = false));
   }
 
@@ -417,8 +614,13 @@ export class App {
     this.renderTabs();
   }
 
-  closeTab(i: number): void {
+  closeTab(i: number, procsDone = false): void {
     const [tab] = this.tabs.splice(i, 1);
+    // Una sesión de IA no deja servidores ni watchers huérfanos al cerrar su pestaña.
+    if (tab.sessionId && !procsDone) {
+      const pids = leaves(tab.root).map((p) => this.shellPids.get(p)).filter((x): x is number => x !== undefined);
+      if (pids.length) void tools.killSessionProcs(pids).catch(() => 0);
+    }
     leaves(tab.root).forEach((p) => p.dispose());
     tab.el.remove();
     this.saveWorkspace();
@@ -624,7 +826,13 @@ export class App {
       label.textContent = (t_.name ?? (session ? `✦ ${session.name}` : t_.focused.title)) + (n > 1 ? ` · ${n}` : "");
       btn.title = t_.name ? `${t_.name} — ${t_.focused.title}\n${t("Doble clic para renombrar")}` : `${t_.focused.title}\n${t("Doble clic para renombrar")}`;
       btn.dataset.index = String(i);
-      if (session) btn.classList.add("ai");
+      if (session) {
+        btn.classList.add("ai");
+        const dot = document.createElement("span");
+        dot.className = "tab-state";
+        dot.setAttribute("aria-hidden", "true");
+        btn.append(dot);
+      }
       const close = document.createElement("span");
       close.className = "tab-close";
       close.setAttribute("aria-label", t("Cerrar pestaña"));
@@ -653,7 +861,10 @@ export class App {
         e.stopPropagation();
         this.stashTab(i);
       });
-      btn.append(label, stash, arch, close);
+      const badges = document.createElement("span");
+      badges.className = "tab-badges";
+      btn.append(label, badges, stash, arch, close);
+      this.fillBadges(btn, t_);
       btn.addEventListener("click", () => this.activate(i));
       btn.addEventListener("auxclick", (e) => e.button === 1 && this.closeTab(i));
       frag.appendChild(btn);
@@ -806,7 +1017,10 @@ export class App {
   private startMetrics(): void {
     const tick = async () => {
       this.sidebar.liveUpdate();
-      if (++this.metricsTicks % 3 === 0) this.refreshChangeCounts();
+      this.updateTabBadges();
+      ++this.metricsTicks;
+      if (this.metricsTicks % 3 === 0) this.refreshChangeCounts();
+      if (this.metricsTicks % 2 === 0) void this.portTick();
       const m = await tools.metrics().catch(() => null);
       if (m) this.showMetrics(m);
     };

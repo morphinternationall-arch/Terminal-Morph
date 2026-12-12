@@ -9,7 +9,9 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -19,6 +21,7 @@ struct Session {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     child: Box<dyn Child + Send + Sync>,
+    pid: Option<u32>,
 }
 
 #[derive(Default)]
@@ -94,21 +97,64 @@ pub fn pty_spawn(
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
 
     let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-    state.sessions.lock().unwrap().insert(id, Session { master: pair.master, writer, child });
+    let pid = child.process_id();
+    state.sessions.lock().unwrap().insert(id, Session { master: pair.master, writer, child, pid });
 
-    let sessions = state.sessions.clone();
+    // Un hilo lee del PTY y otro agrupa lo leído: con salidas enormes
+    // (un `cat` de un log) se manda un bloque cada ~8 ms en vez de miles de
+    // mensajes chicos, y la interfaz no se atora.
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
     std::thread::Builder::new()
-        .name(format!("pty-{id}"))
+        .name(format!("pty-read-{id}"))
         .spawn(move || {
             let mut buf = vec![0u8; 64 * 1024];
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        if on_data.send(InvokeResponseBody::Raw(buf[..n].to_vec())).is_err() {
+                        if tx.send(buf[..n].to_vec()).is_err() {
                             break;
                         }
                     }
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+
+    let sessions = state.sessions.clone();
+    std::thread::Builder::new()
+        .name(format!("pty-{id}"))
+        .spawn(move || {
+            const WINDOW: Duration = Duration::from_millis(8);
+            const MAX: usize = 512 * 1024;
+            'outer: while let Ok(first) = rx.recv() {
+                let mut chunk = first;
+                let deadline = Instant::now() + WINDOW;
+                let mut closed = false;
+                // Poco y sin nada detrás (el eco al teclear): se manda ya, sin esperar.
+                let mut burst = chunk.len() >= 4096;
+                match rx.try_recv() {
+                    Ok(more) => {
+                        chunk.extend_from_slice(&more);
+                        burst = true;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => closed = true,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                }
+                // En ráfaga, lo que llegue en los próximos ms se junta en un solo envío.
+                while burst && !closed && chunk.len() < MAX {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    match rx.recv_timeout(left) {
+                        Ok(more) => chunk.extend_from_slice(&more),
+                        Err(RecvTimeoutError::Timeout) => break,
+                        Err(RecvTimeoutError::Disconnected) => {
+                            closed = true;
+                            break;
+                        }
+                    }
+                }
+                if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() || closed {
+                    break 'outer;
                 }
             }
             // Se saca la sesión soltando el candado ANTES de esperar al proceso:
@@ -123,6 +169,13 @@ pub fn pty_spawn(
         .map_err(|e| e.to_string())?;
 
     Ok(id)
+}
+
+/// PID del shell de cada panel (para saber qué procesos y puertos son suyos).
+#[tauri::command]
+pub fn pty_pids(state: State<'_, PtyState>, ids: Vec<u32>) -> HashMap<u32, u32> {
+    let sessions = state.sessions.lock().unwrap();
+    ids.into_iter().filter_map(|id| sessions.get(&id).and_then(|s| s.pid).map(|p| (id, p))).collect()
 }
 
 /// Escribe bytes en un shell desde Rust (por ejemplo, una contraseña del Llavero).

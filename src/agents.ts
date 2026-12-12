@@ -25,7 +25,14 @@ export interface AgentSession {
   created: number;
 }
 
-export interface SavedPrompt { id: string; title: string; text: string }
+export interface SavedPrompt {
+  id: string;
+  title: string;
+  /** Puede llevar @git-diff, @git-status, @tree o @last-error. */
+  text: string;
+  /** Si se da, la instrucción solo aparece en ese proyecto. */
+  project?: string;
+}
 
 const isWindows = typeof navigator !== "undefined" && /Win/.test(navigator.platform);
 const quote = (s: string) => (isWindows ? `'${s.replace(/'/g, "''")}'` : shellQuote(s));
@@ -57,7 +64,7 @@ const PROMPTS_KEY = "terminal-morph.ai-prompts.v1";
 const defaultPrompts = (): SavedPrompt[] => [
   { id: "p1", title: t("Revisar los cambios"), text: t("Revisa los cambios sin commit de este repo: busca errores, casos que falten y cosas que se puedan simplificar. No edites nada todavía; dame la lista.") },
   { id: "p2", title: t("Escribir tests"), text: t("Escribe tests para el código que cambiamos en esta sesión, córrelos y arregla lo que falle.") },
-  { id: "p3", title: t("Explicar este error"), text: t("Te pego un error. Explícame la causa y propón el arreglo más pequeño:\n") },
+  { id: "p3", title: t("Explicar este error"), text: t("Explícame la causa de este error y propón el arreglo más pequeño: @last-error") },
 ];
 
 function load<T>(key: string, fallback: T): T {

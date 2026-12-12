@@ -274,7 +274,20 @@ pub fn worktree_merge(root: String, branch: String, base: String) -> Result<(), 
 /// Borra la copia aislada y su rama.
 #[tauri::command(async)]
 pub fn worktree_remove(root: String, path: String, branch: String) -> Result<(), String> {
-    git_ok(&root, &["worktree", "remove", "--force", &path])?;
+    // En Windows un antivirus o el indexador pueden retener un archivo un
+    // instante justo después de cerrar los procesos: se reintenta con calma.
+    let mut tries = 0;
+    loop {
+        match git_ok(&root, &["worktree", "remove", "--force", &path]) {
+            Ok(_) => break,
+            Err(e) if tries < 3 => {
+                tries += 1;
+                let _ = e;
+                std::thread::sleep(std::time::Duration::from_millis(200 * tries));
+            }
+            Err(e) => return Err(e),
+        }
+    }
     let _ = git(&root, &["branch", "-D", &branch]);
     Ok(())
 }
