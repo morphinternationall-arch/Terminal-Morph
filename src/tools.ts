@@ -129,6 +129,14 @@ export const tools = {
     isTauri()
       ? invoke("context_snippet", { dir, kind })
       : Promise.resolve(kind === "tree" ? "README.md\nsrc/main.ts\nsrc/retry.ts" : kind === "git-status" ? "## main\n M src/retry.ts" : "diff --git a/src/retry.ts b/src/retry.ts\n-const RETRIES = 10;\n+export const MAX_RETRIES = 5;"),
+  detectShells: (): Promise<{ name: string; path: string }[]> =>
+    isTauri() ? invoke("detect_shells") : Promise.resolve([{ name: "zsh (/bin/zsh)", path: "/bin/zsh" }, { name: "bash (/bin/bash)", path: "/bin/bash" }]),
+  onBattery: (): Promise<boolean> => (isTauri() ? invoke<boolean>("on_battery").catch(() => false) : Promise.resolve(false)),
+  diagnostics: (): Promise<Record<string, unknown>> =>
+    isTauri() ? invoke("diagnostics") : Promise.resolve({ app_version: "demo", os: navigator.userAgent, arch: "?", default_shell: "/bin/zsh", shells: [], tools: [], cpus: 0, memory_gb: 0 }),
+  fetchUpdateManifest: (url: string): Promise<string> =>
+    isTauri() ? invoke("fetch_update_manifest", { url }) : Promise.resolve(JSON.stringify({ version: "9.9.9", notes: "Versión de ejemplo", url: "https://example.com" })),
+  openExternal: (url: string): Promise<void> => (isTauri() ? invoke("open_external", { url }) : Promise.resolve(void window.open(url, "_blank"))),
   async pickFolder(): Promise<string | null> {
     if (!isTauri()) return "/demo";
     const { open } = await import("@tauri-apps/plugin-dialog");

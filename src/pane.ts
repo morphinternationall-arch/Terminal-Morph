@@ -83,6 +83,9 @@ export class Pane {
   lastOutput = 0;
   private decoder = new TextDecoder();
   private taps = new Set<(text: string) => void>();
+  private webgl: WebglAddon | null = null;
+  /** Solo las pestañas visibles usan WebGL (el navegador limita cuántos contextos hay). */
+  private gpuWanted = true;
   /** Comandos que corrieron aquí, del más viejo al más nuevo. */
   readonly history: CommandRecord[] = [];
   /** Código del último comando terminado (null mientras corre uno o si no se sabe). */
@@ -170,13 +173,7 @@ export class Pane {
     this.opened = true;
     if (initialInput) this.chatAllowed = false; // sesión de IA u otro programa que arranca solo
     this.term.open(this.host);
-    try {
-      const webgl = new WebglAddon();
-      webgl.onContextLoss(() => webgl.dispose());
-      this.term.loadAddon(webgl);
-    } catch {
-      /* sin WebGL: xterm usa su renderizador DOM */
-    }
+    if (this.gpuWanted) this.resumeGpu();
     this.resizeObs.observe(this.host);
     this.fit();
     if (history) {
@@ -255,6 +252,40 @@ export class Pane {
     for (let y = Math.max(0, end - n); y < end; y++) out.push(buf.getLine(y)?.translateToString(true) ?? "");
     while (out.length && !out[out.length - 1].trim()) out.pop();
     return out.join("\n");
+  }
+
+  /** Suelta el contexto WebGL (pestaña oculta o en segundo plano). El texto se queda en memoria. */
+  suspendGpu(): void {
+    this.gpuWanted = false;
+    if (!this.webgl) return;
+    const w = this.webgl;
+    this.webgl = null;
+    try {
+      w.dispose();
+    } catch {
+      /* ya se había perdido */
+    }
+  }
+
+  /** Vuelve a dibujar con WebGL al mostrar la pestaña. */
+  resumeGpu(): void {
+    this.gpuWanted = true;
+    if (this.webgl || !this.opened || this.disposed) return;
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => {
+        if (this.webgl === webgl) this.webgl = null;
+        webgl.dispose();
+      });
+      this.term.loadAddon(webgl);
+      this.webgl = webgl;
+    } catch {
+      /* sin WebGL: xterm usa su renderizador DOM */
+    }
+  }
+
+  get usesGpu(): boolean {
+    return !!this.webgl;
   }
 
   /** Recibe la salida cruda del shell (para el visor de logs). Devuelve con qué dejar de recibirla. */

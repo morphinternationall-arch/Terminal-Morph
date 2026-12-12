@@ -13,6 +13,7 @@ import { Palette, fillSnippet, snippetParams, type PaletteItem } from "./palette
 import { HistoryStore, formatDuration, recordMarkdown } from "./history";
 import { snippetStore, type Snippet } from "./snippets";
 import { THEMES } from "./themes";
+import { compareVersions, parseManifest, recentErrors, scrubText, shouldSave, type UpdateInfo } from "./desktop";
 import { deserialize, namedWorkspaces, serialize, workspaceStore, type NamedWorkspace, type SavedTab } from "./workspace";
 import { ArchiveStore } from "./archive";
 import { setLang, t } from "./i18n";
@@ -135,6 +136,10 @@ export class App {
     this.startMetrics();
     window.setTimeout(() => void this.portTick(), 800);
     void tools.homeDir().then((h) => (this.home = h)).catch(() => {});
+    window.setTimeout(() => void this.checkUpdates(), 5000);
+    window.setInterval(() => void this.checkUpdates(), 24 * 3600 * 1000);
+    window.addEventListener("morph:diagnostics", () => void this.exportDiagnostics());
+    window.addEventListener("morph:check-updates", () => void this.checkUpdates(true));
     this.applyLook(store.get());
     setLang(store.get().language);
     this.applyStaticTexts();
@@ -151,6 +156,8 @@ export class App {
       }
       this.applyLook(s);
       this.allPanes().forEach((p) => p.applySettings(s));
+      this.eco = !shouldSave(s.perfMode, this.onBattery, this.cpuHistory); // fuerza a recalcular
+      this.updateEco();
       if (this.lastMetrics) this.showMetrics(this.lastMetrics);
       this.renderStatus();
     });
@@ -256,7 +263,11 @@ export class App {
     const tab: Tab = { id: this.nextTabId++, root, focused: panes[Math.min(saved.focus, panes.length - 1)] ?? panes[0], el, sessionId: session?.id, name: saved.name, stashed: saved.stashed };
     this.tabs.push(tab);
     this.renderLayout(tab);
-    starts.forEach((s, i) => void s.pane.start(s.cwd ?? undefined, s.input, transcripts[i]));
+    // Las pestañas restauradas empiezan ocultas: sin WebGL hasta que se muestren.
+    starts.forEach((s, i) => {
+      s.pane.suspendGpu();
+      void s.pane.start(s.cwd ?? undefined, s.input, transcripts[i]);
+    });
   }
 
   private allPanes(): Pane[] {
@@ -304,7 +315,11 @@ export class App {
     this.active = i;
     this.review?.hide();
     this.logs?.hide();
-    this.tabs.forEach((t, j) => t.el.classList.toggle("hidden", j !== i));
+    this.tabs.forEach((t, j) => {
+      t.el.classList.toggle("hidden", j !== i);
+      // Solo la pestaña visible usa WebGL; las demás sueltan su contexto (el texto se conserva).
+      leaves(t.root).forEach((p) => (j === i ? p.resumeGpu() : p.suspendGpu()));
+    });
     this.renderLayout(this.tabs[i]);
     this.renderTabs();
     this.tabs[i].focused.focus();
@@ -879,7 +894,30 @@ export class App {
     const right = document.createElement("span");
     right.className = "metrics";
     right.textContent = this.metricsText;
-    this.status.replaceChildren(left, right);
+    const extra: HTMLElement[] = [];
+    if (this.flashText) {
+      const f = document.createElement("span");
+      f.className = "status-flash";
+      f.textContent = this.flashText;
+      extra.push(f);
+    }
+    if (this.update) {
+      const u = document.createElement("button");
+      u.className = "status-update";
+      u.textContent = t("↑ Versión {v} disponible", { v: this.update.version });
+      u.title = this.update.notes || this.update.url;
+      const url = this.update.url;
+      u.addEventListener("click", () => void tools.openExternal(url));
+      extra.push(u);
+    }
+    if (this.eco) {
+      const e = document.createElement("span");
+      e.className = "status-eco";
+      e.textContent = t("Ahorro");
+      e.title = this.onBattery ? t("Usando la batería: menos lecturas y sin animaciones") : t("Perfil de ahorro: menos lecturas y sin animaciones");
+      extra.push(e);
+    }
+    this.status.replaceChildren(left, ...extra, right);
   }
 
   // ---------- Atajos ----------
@@ -925,6 +963,7 @@ export class App {
     else if (is("a") && e.shiftKey) this.archiveTab(this.active);
     else if (is("h") && e.shiftKey) this.stashTab(this.active);
     else if (is("l") && e.shiftKey) this.openPaneLogs();
+    else if (e.key === "Enter" && e.shiftKey) this.toggleZen();
     else if (is("w")) tab && this.closePane(tab.focused);
     else if (is("d")) this.split(e.shiftKey && isMac ? "column" : "row");
     else if (is("e") && !isMac) this.split("column");
@@ -1040,6 +1079,14 @@ export class App {
     act("snippet-new", t("Nuevo snippet…"), () => this.snippetForm(), undefined, "snippet");
     act("ws-save", t("Guardar espacio de trabajo…"), () => this.workspaceForm(), undefined, "workspace");
     act("history-clear", t("Borrar el historial de comandos"), () => this.history.clear(), undefined, "history");
+    act("zen", t("Modo zen (solo la terminal)"), () => this.toggleZen(), isMac ? "⌘⇧↵" : "Ctrl+Shift+Enter", "focus zen");
+    act("diag", t("Exportar diagnóstico"), () => void this.exportDiagnostics(), undefined, "diagnostic debug report");
+    act("updates", t("Buscar actualizaciones"), () => void this.checkUpdates(true), undefined, "update version");
+    act("eco", t("Perfil de rendimiento: {mode}", { mode: t({ auto: "automático", normal: "normal", ahorro: "ahorro" }[this.store.get().perfMode]) }), () => {
+      const order = ["auto", "normal", "ahorro"] as const;
+      const next = order[(order.indexOf(this.store.get().perfMode) + 1) % order.length];
+      this.store.update({ perfMode: next });
+    }, undefined, "battery performance eco");
 
     // Pestañas: visibles, ocultas y archivadas.
     this.tabs.forEach((tab, i) => {
@@ -1284,16 +1331,144 @@ export class App {
   /** CPU, GPU, RAM y red en la barra inferior, cada 2 segundos. */
   private startMetrics(): void {
     const tick = async () => {
-      this.sidebar.liveUpdate();
-      this.updateTabBadges();
-      ++this.metricsTicks;
-      if (this.metricsTicks % 3 === 0) this.refreshChangeCounts();
-      if (this.metricsTicks % 2 === 0) void this.portTick();
-      const m = await tools.metrics().catch(() => null);
-      if (m) this.showMetrics(m);
+      if (!document.hidden) {
+        this.sidebar.liveUpdate();
+        this.updateTabBadges();
+        ++this.metricsTicks;
+        if (this.metricsTicks % 3 === 0) this.refreshChangeCounts();
+        if (this.metricsTicks % 2 === 0) void this.portTick();
+        const show = this.store.get().metrics;
+        if (show.cpu || show.gpu || show.ram || show.net || this.store.get().perfMode === "auto") {
+          const m = await tools.metrics().catch(() => null);
+          if (m) {
+            this.cpuHistory.push(m.cpu);
+            if (this.cpuHistory.length > 5) this.cpuHistory.shift();
+            this.showMetrics(m);
+            this.updateEco();
+          }
+        }
+      }
+      // Cada 2 s con la ventana al frente; más espaciado en segundo plano o ahorrando.
+      const slow = this.eco || !document.hasFocus();
+      window.setTimeout(() => void tick(), slow ? 6000 : 2000);
     };
     void tick();
-    window.setInterval(() => void tick(), 2000);
+    // Batería: se revisa cada minuto (solo en el perfil automático).
+    const battery = async () => {
+      if (this.store.get().perfMode === "auto") {
+        this.onBattery = await tools.onBattery();
+        this.updateEco();
+      }
+    };
+    void battery();
+    window.setInterval(() => void battery(), 60_000);
+  }
+
+  // ---------- Rendimiento, modo zen, diagnóstico y actualizaciones ----------
+
+  private eco = false;
+  private onBattery = false;
+  private cpuHistory: number[] = [];
+
+  /** Perfil de ahorro: menos lecturas, sin parpadeo del cursor ni animaciones. */
+  private updateEco(): void {
+    const s = this.store.get();
+    const eco = shouldSave(s.perfMode, this.onBattery, this.cpuHistory);
+    if (eco === this.eco) return;
+    this.eco = eco;
+    document.body.classList.toggle("eco", eco);
+    this.allPanes().forEach((p) => (p.term.options.cursorBlink = s.cursorBlink && !eco));
+    this.renderStatus();
+  }
+
+  toggleZen(): void {
+    const on = !document.body.classList.contains("zen");
+    document.body.classList.toggle("zen", on);
+    window.dispatchEvent(new Event("resize"));
+    this.tab?.focused.focus();
+  }
+
+  /** Paquete de diagnóstico: versión, sistema, shells, ajustes y errores recientes, sin rutas personales. */
+  async exportDiagnostics(): Promise<void> {
+    const d = await tools.diagnostics().catch((e) => ({ error: String(e) }));
+    const s = this.store.get();
+    const settings = { ...s, customThemes: s.customThemes.length, updateUrl: s.updateUrl ? "(configurado)" : "" };
+    const failed = this.history.list().filter((r) => r.exitCode !== null && r.exitCode !== 0).slice(-10)
+      .map((r) => `${new Date(r.startedAt).toISOString()} exit ${r.exitCode} · ${r.command.split(/\s+/)[0]}`);
+    const report = [
+      "# Terminal Morph · diagnóstico",
+      `Fecha: ${new Date().toISOString()}`,
+      "",
+      "## Sistema",
+      "```json",
+      JSON.stringify(d, null, 2),
+      "```",
+      "",
+      "## Estado",
+      `Pestañas: ${this.tabs.length} (ocultas: ${this.tabs.filter((x) => x.stashed).length}) · paneles: ${this.allPanes().length} · con WebGL: ${this.allPanes().filter((p) => p.usesGpu).length}`,
+      `Sesiones de IA: ${this.sessions.length} · perfil: ${s.perfMode}${this.eco ? " (ahorrando)" : ""} · batería: ${this.onBattery ? "sí" : "no"}`,
+      `Navegador: ${navigator.userAgent}`,
+      "",
+      "## Ajustes",
+      "```json",
+      JSON.stringify(settings, null, 2),
+      "```",
+      "",
+      "## Errores recientes de la interfaz",
+      ...(recentErrors().length ? recentErrors() : ["(ninguno)"]),
+      "",
+      "## Últimos comandos fallidos (solo el programa, sin argumentos ni salida)",
+      ...(failed.length ? failed : ["(ninguno)"]),
+    ].join("\n");
+    const clean = scrubText(report, this.home);
+    await navigator.clipboard?.writeText(clean).catch(() => {});
+    let saved = "";
+    if (isTauri()) {
+      try {
+        const { save } = await import("@tauri-apps/plugin-dialog");
+        const path = await save({ title: t("Guardar diagnóstico"), defaultPath: `terminal-morph-diagnostico-${new Date().toISOString().slice(0, 10)}.md` });
+        if (path) {
+          await tools.writeFile(path, clean);
+          saved = path;
+        }
+      } catch {
+        /* sin diálogo: queda en el portapapeles */
+      }
+    }
+    this.flashStatus(saved ? t("Diagnóstico guardado y copiado") : t("Diagnóstico copiado al portapapeles"));
+  }
+
+  private flashTimer = 0;
+  private flashText = "";
+  private flashStatus(text: string): void {
+    this.flashText = text;
+    this.renderStatus();
+    clearTimeout(this.flashTimer);
+    this.flashTimer = window.setTimeout(() => {
+      this.flashText = "";
+      this.renderStatus();
+    }, 4000);
+  }
+
+  private update: UpdateInfo | null = null;
+
+  /** Busca una versión nueva en el canal configurado (al abrir y cada 24 h). */
+  async checkUpdates(manual = false): Promise<void> {
+    const url = this.store.get().updateUrl;
+    if (!url) {
+      if (manual) this.flashStatus(t("Configura el canal de actualizaciones en Ajustes › Terminal"));
+      return;
+    }
+    try {
+      const { getVersion } = await import("@tauri-apps/api/app");
+      const current = isTauri() ? await getVersion() : "0.0.0";
+      const info = parseManifest(await tools.fetchUpdateManifest(url), isMac ? "macos" : /Windows/.test(navigator.userAgent) ? "windows" : "linux");
+      this.update = info && compareVersions(info.version, current) > 0 ? info : null;
+      if (manual) this.flashStatus(this.update ? t("Hay una versión nueva: {v}", { v: this.update.version }) : t("Ya tienes la última versión ({v})", { v: current }));
+      this.renderStatus();
+    } catch (e) {
+      if (manual) this.flashStatus(t("No se pudo revisar: {e}", { e: String(e) }));
+    }
   }
 
   private bumpFont(delta: number): void {

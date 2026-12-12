@@ -8,6 +8,9 @@ import "./styles.css";
 import { App } from "./app";
 import { setLang } from "./i18n";
 import { SettingsStore } from "./settings";
+import { captureErrors } from "./desktop";
+
+captureErrors();
 
 async function boot() {
   const store = new SettingsStore();
