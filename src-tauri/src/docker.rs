@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 /// El binario de docker. Las apps abiertas desde Finder no ven el PATH del
 /// shell, así que se buscan las rutas de Docker Desktop, OrbStack, Colima y Homebrew.
-fn docker_binary() -> Option<PathBuf> {
+pub(crate) fn docker_binary() -> Option<PathBuf> {
     let mut cands: Vec<PathBuf> = vec![];
     if let Some(h) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from) {
         cands.push(h.join(".orbstack/bin/docker"));

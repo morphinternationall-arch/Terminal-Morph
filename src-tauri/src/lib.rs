@@ -1,5 +1,6 @@
 mod agents;
 mod docker;
+mod local;
 mod proc;
 mod pty;
 mod secrets;
@@ -30,6 +31,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(pty::PtyState::default())
         .manage(tools::Metrics::default())
+        .manage(local::LogState::default())
         .invoke_handler(tauri::generate_handler![
             pty::pty_spawn,
             pty::pty_write,
@@ -59,6 +61,12 @@ pub fn run() {
             agents::worktree_remove,
             docker::docker_ps,
             docker::docker_action,
+            local::ports_list,
+            local::ports_kill,
+            local::open_local_url,
+            local::env_scan,
+            local::logs_docker,
+            local::logs_stop,
             set_blur,
         ])
         .build(tauri::generate_context!())
@@ -67,6 +75,7 @@ pub fn run() {
             use tauri::Manager;
             if let tauri::RunEvent::Exit = event {
                 pty::close_all(&app.state::<pty::PtyState>());
+                local::logs_close_all(&app.state::<local::LogState>());
             }
         });
 }

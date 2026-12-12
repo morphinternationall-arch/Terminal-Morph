@@ -2,7 +2,7 @@ import type { AiPanel } from "./ai-panel";
 import { getLang, t } from "./i18n";
 import { layoutGraph, type GraphRow } from "./graph";
 import type { ArchivedTab } from "./archive";
-import { baseName, shellQuote, tools, type Commit, type DockerInfo, type Entry, type GitStatus } from "./tools";
+import { baseName, envLoadCommand, localUrl, maskValue, shellQuote, tools, type Commit, type DockerInfo, type Entry, type EnvInfo, type GitStatus, type Listener } from "./tools";
 
 export interface SidebarHost {
   /** Abre una pestaña nueva, opcionalmente en una carpeta y con un comando. */
@@ -22,7 +22,11 @@ export interface SidebarHost {
   stashed(): { index: number; name: string; cwd: string | null; busy: boolean }[];
   showStashed(index: number): void;
   deleteArchived(id: string): void;
+  /** Abre el visor de logs de un contenedor. */
+  openDockerLogs(container: string): void;
 }
+
+const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
 
 interface Project { name: string; path: string }
 
@@ -65,6 +69,13 @@ export class Sidebar {
   private dockerKey = "";
   private dockerBusy = new Set<string>();
   private dockerError = "";
+  private ports: Listener[] = [];
+  private portsKey = "";
+  private portsError = "";
+  private confirmKill: number | null = null;
+  private env: EnvInfo | null = null;
+  private envOpen = new Set<string>();
+  private envReveal = new Set<string>();
 
   constructor(private host: SidebarHost) {
     try {
@@ -81,8 +92,12 @@ export class Sidebar {
     });
     this.setupResize();
     void this.refreshDocker();
+    void this.refreshPorts();
     window.setInterval(() => {
-      if (this.mode === "terminal" && this.isVisible() && !document.hidden) void this.refreshDocker();
+      if (this.mode === "terminal" && this.isVisible() && !document.hidden) {
+        void this.refreshDocker();
+        void this.refreshPorts();
+      }
     }, 5000);
     void tools.homeDir().then((home) => {
       if (!this.cwd && home) this.setCwd(home);
@@ -113,6 +128,9 @@ export class Sidebar {
       this.git = null;
       this.log = [];
       this.graph = [];
+      this.env = null;
+      this.envOpen.clear();
+      this.envReveal.clear();
       this.renderTerminal();
     }
     clearTimeout(this.refreshTimer);
@@ -123,15 +141,17 @@ export class Sidebar {
     const cwd = this.cwd;
     if (!cwd) return;
     const paths = [cwd, ...this.expanded];
-    const [git, log, ...lists] = await Promise.all([
+    const [git, log, env, ...lists] = await Promise.all([
       tools.gitStatus(cwd).catch(() => null),
       tools.gitLog(cwd).catch(() => [] as Commit[]),
+      tools.envScan(cwd),
       ...paths.map((p) => tools.listDir(p).catch(() => [] as Entry[])),
     ]);
     if (cwd !== this.cwd) return;
     this.git = git as GitStatus | null;
     this.log = git ? (log as Commit[]) : [];
     this.graph = layoutGraph(this.log);
+    this.env = env as EnvInfo | null;
     paths.forEach((p, i) => this.dirs.set(p, lists[i] as Entry[]));
     this.renderTerminal();
   }
@@ -166,6 +186,40 @@ export class Sidebar {
     this.docker = info;
     // No redibujar mientras se escribe en un campo del panel.
     if (!this.el.contains(document.activeElement) || !(document.activeElement instanceof HTMLInputElement)) this.renderTerminal();
+  }
+
+  private async refreshPorts(): Promise<void> {
+    let list: Listener[] = [];
+    try {
+      list = await tools.ports();
+      this.portsError = "";
+    } catch (e) {
+      this.portsError = String(e);
+    }
+    // Las direcciones y comandos no cambian el dibujo si el puerto y el PID son los mismos.
+    const key = JSON.stringify(list.map((l) => [l.port, l.pid, l.cwd])) + this.portsError;
+    this.ports = list;
+    if (key === this.portsKey) return;
+    this.portsKey = key;
+    if (this.confirmKill !== null && !list.some((l) => l.pid === this.confirmKill)) this.confirmKill = null;
+    if (!this.el.contains(document.activeElement) || !(document.activeElement instanceof HTMLInputElement)) this.renderTerminal();
+  }
+
+  /** Procesos escuchando en puertos (para el panel y las sesiones de IA). */
+  get listeners(): readonly Listener[] {
+    return this.ports;
+  }
+
+  private async killPort(pid: number): Promise<void> {
+    this.confirmKill = null;
+    try {
+      await tools.portKill(pid);
+    } catch (e) {
+      this.portsError = String(e);
+    }
+    this.portsKey = "";
+    await new Promise((r) => setTimeout(r, 400));
+    await this.refreshPorts();
   }
 
   private async dockerDo(id: string, action: "start" | "stop" | "restart"): Promise<void> {
@@ -291,6 +345,10 @@ export class Sidebar {
       if (git) body.append(git);
       const hist = this.historySection();
       if (hist) body.append(hist);
+      const env = this.envSection();
+      if (env) body.append(env);
+      const ports = this.portsSection();
+      if (ports) body.append(ports);
       if (this.hosts.length) body.append(this.sshSection());
       const docker = this.dockerSection();
       if (docker) body.append(docker);
@@ -497,7 +555,7 @@ export class Sidebar {
           ? act("■", t("Detener"), () => void this.dockerDo(c.id, "stop"))
           : act("▶", t("Arrancar"), () => void this.dockerDo(c.id, "start")),
         running ? act("↻", t("Reiniciar"), () => void this.dockerDo(c.id, "restart")) : null,
-        act("≡", t("Ver logs"), () => this.host.openTab(undefined, `docker logs -f --tail 200 ${shellQuote(c.name)}\r`)),
+        act("≡", t("Ver logs"), () => this.host.openDockerLogs(c.name)),
         running ? act(">_", t("Abrir una terminal dentro"), () => this.host.openTab(undefined, `docker exec -it ${shellQuote(c.name)} sh -c 'command -v bash >/dev/null && exec bash || exec sh'\r`)) : null,
       );
       const row = h("div", { class: "sb-row dk-row", title: `${c.image}\n${c.status}${c.ports ? "\n" + c.ports : ""}` },
@@ -510,6 +568,90 @@ export class Sidebar {
     if (this.dockerError) list.append(h("p", { class: "sb-muted error" }, this.dockerError));
     const running = d.containers.filter((c) => c.state === "running").length;
     return this.section(d.error ? t("Docker") : t("Docker · {running}/{total} activos", { running, total: d.containers.length }), list);
+  }
+
+  private portsSection(): HTMLElement | null {
+    if (!this.ports.length && !this.portsError) return null;
+    const list = h("div", { class: "sb-list" });
+    for (const l of this.ports.slice(0, 50)) {
+      const act = (label: string, title: string, fn: () => void, cls = "") => {
+        const b = h("span", { class: "dk-act" + cls, role: "button", title, "aria-label": `${title} :${l.port}` }, label);
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          fn();
+        });
+        return b;
+      };
+      const confirming = this.confirmKill === l.pid;
+      const where = l.cwd ? baseName(l.cwd) : "";
+      const actions = h("span", { class: "dk-actions" + (confirming ? " show" : "") },
+        act("↗", t("Abrir en el navegador"), () => void tools.openLocal(localUrl(l.port)).catch((e) => { this.portsError = String(e); this.render(); })),
+        confirming
+          ? act(t("¿Terminar?"), t("Clic otra vez para terminar el proceso {pid}", { pid: l.pid }), () => void this.killPort(l.pid), " danger")
+          : act("✕", t("Terminar el proceso"), () => { this.confirmKill = l.pid; this.render(); }),
+      );
+      const row = h("div", { class: "sb-row dk-row sb-port", title: [`${l.addr}:${l.port} · PID ${l.pid}`, l.cmd, l.cwd ? `${l.cwd}\n${t("Clic: abrir una terminal en esa carpeta")}` : ""].filter(Boolean).join("\n") },
+        h("span", { class: "sb-portnum mono" }, `:${l.port}`),
+        h("span", { class: "ai-text" }, h("span", { class: "sb-name mono" }, l.name || "?"), h("span", { class: "ai-sub" }, where ? `${where} · PID ${l.pid}` : `PID ${l.pid}`)),
+        actions,
+      );
+      if (l.cwd) row.addEventListener("click", () => this.host.openTab(l.cwd!));
+      list.append(row);
+    }
+    if (this.portsError) list.append(h("p", { class: "sb-muted error" }, this.portsError));
+    return this.section(t("Puertos · {n}", { n: this.ports.length }), list);
+  }
+
+  private envSection(): HTMLElement | null {
+    const env = this.env;
+    if (!env?.files.length) return null;
+    const list = h("div", { class: "sb-list" });
+    if (env.missing.length) {
+      const tmpl = env.files.find((f) => f.example)?.name ?? ".env.example";
+      list.append(h("p", { class: "sb-warn", title: env.missing.join("\n") },
+        t(env.missing.length === 1 ? "⚠ Falta {keys} de {file}" : "⚠ Faltan {n} claves de {file}: {keys}", { n: env.missing.length, file: tmpl, keys: env.missing.slice(0, 4).join(", ") + (env.missing.length > 4 ? "…" : "") })));
+    }
+    for (const f of env.files) {
+      const open = this.envOpen.has(f.name);
+      const reveal = this.envReveal.has(f.name);
+      const row = h("button", { class: "sb-row", "aria-expanded": String(open), title: f.example ? t("Plantilla: sin secretos reales") : t("Clic: ver las variables (los valores van ocultos)") },
+        h("span", { class: "sb-caret", "aria-hidden": "true" }, open ? "▾" : "▸"),
+        h("span", { class: "sb-name mono" }, f.name),
+        h("span", { class: "sb-count" }, f.example ? t("plantilla") : String(f.vars.length)));
+      if (!f.example) {
+        const load = h("span", { class: "dk-act", role: "button", title: t("Cargar estas variables en la terminal activa (no se imprimen sus valores)") }, t("Cargar"));
+        load.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.host.type(envLoadCommand(f.name, isWindows) + "\r");
+        });
+        row.append(load);
+      }
+      row.addEventListener("click", () => {
+        if (open) this.envOpen.delete(f.name);
+        else this.envOpen.add(f.name);
+        this.render();
+      });
+      list.append(row);
+      if (open) {
+        const vars = h("div", { class: "sb-env mono" });
+        for (const v of f.vars.slice(0, 80)) {
+          const missing = f.example && env.missing.includes(v.key);
+          vars.append(h("div", { class: "sb-envvar" + (missing ? " missing" : "") }, h("span", { class: "sb-envkey" }, v.key), h("span", { class: "sb-envval" }, f.example || reveal ? v.value : maskValue(v.value))));
+        }
+        if (!f.vars.length) vars.append(h("p", { class: "sb-muted" }, t("Sin variables.")));
+        if (!f.example && f.vars.length) {
+          const eye = h("button", { class: "sb-add" }, reveal ? t("Ocultar valores") : t("Mostrar valores"));
+          eye.addEventListener("click", () => {
+            if (reveal) this.envReveal.delete(f.name);
+            else this.envReveal.add(f.name);
+            this.render();
+          });
+          vars.append(eye);
+        }
+        list.append(vars);
+      }
+    }
+    return this.section(t("Entorno · {dir}", { dir: baseName(env.dir) }), list);
   }
 
   private sshSection(): HTMLElement {
