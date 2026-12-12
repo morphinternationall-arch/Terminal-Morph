@@ -5,6 +5,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { backend } from "./backend";
 import { ChatLog } from "./chat";
+import { Composer } from "./composer";
 import { fontStack, type Settings } from "./settings";
 import { resolveTheme, terminalTheme } from "./themes";
 import { isPasswordPrompt, parseOsc7, tools } from "./tools";
@@ -30,6 +31,8 @@ export interface PaneEvents {
   onExit(p: Pane): void;
   /** Terminó un comando (para el historial global). */
   onRecord?(p: Pane, r: CommandRecord): void;
+  /** Comandos anteriores de todas las pestañas (del más viejo al más nuevo), para ↑ y ↓. */
+  commands?(): readonly string[];
 }
 
 let homePromise: Promise<string | null> | null = null;
@@ -94,6 +97,12 @@ export class Pane {
   private cmdMarker: IMarker | undefined;
   private cmdStarted = 0;
   private tapDecoder = new TextDecoder();
+  /** Campo de texto de la vista de chat (la terminal queda detrás). */
+  private composer: Composer;
+  /** Escribiendo directo en la terminal (Tab, Ctrl+R o un programa interactivo). */
+  private raw = false;
+  private liveQueued = false;
+  private waitTimer = 0;
 
   constructor(settings: Settings, private events: PaneEvents) {
     this.el.className = "pane";
@@ -106,13 +115,44 @@ export class Pane {
       ...Pane.termOptions(settings),
     });
     this.chat = new ChatLog(this.term, (cmd) => this.rerun(cmd), (running) => this.el.classList.toggle("running", running), () => this.cwd);
-    this.el.append(this.chat.el, this.host);
+    this.composer = new Composer(
+      {
+        write: (d) => {
+          if (this.ptyId === null) return;
+          backend.write(this.ptyId, d);
+          // Si el shell no empieza el comando ni vuelve al prompt (p. ej. falta cerrar un "for"
+          // o unas comillas), se muestra la terminal para que se vea lo que está esperando.
+          if (!this.running && d.endsWith("\r")) {
+            clearTimeout(this.waitTimer);
+            this.waitTimer = window.setTimeout(() => {
+              if (!this.running && this.composing) {
+                this.setRaw(true);
+                this.term.focus();
+              }
+            }, 700);
+          }
+        },
+        running: () => this.running,
+        handoff: (text, key) => {
+          this.setRaw(true);
+          if (this.ptyId !== null) backend.write(this.ptyId, "\x15" + text + key);
+          this.term.focus();
+        },
+        cwdLabel: () => this.cwdLabel(),
+      },
+      () => [...(this.events.commands?.() ?? []), ...this.history.map((r) => r.command)],
+    );
+    this.el.append(this.chat.el, this.host, this.composer.el);
     // Un clic en el chat (sin seleccionar texto) vuelve a la zona de escritura.
     this.chat.el.addEventListener("mouseup", (e) => {
       if (!(e.target as HTMLElement).closest("button") && !window.getSelection()?.toString()) this.focus();
     });
     homePromise ??= tools.homeDir().catch(() => null);
-    void homePromise.then((h) => (this.chat.home = h));
+    void homePromise.then((h) => {
+      this.chat.home = h;
+      this.chatHome = h;
+      this.composer.refresh();
+    });
     this.applyLayoutVars(settings);
     this.term.loadAddon(this.fitAddon);
     this.term.loadAddon(new WebLinksAddon());
@@ -125,6 +165,7 @@ export class Pane {
       if (cwd) {
         this.cwd = cwd;
         this.events.onCwd(this);
+        this.composer.refresh();
       }
       return true;
     });
@@ -133,15 +174,25 @@ export class Pane {
       const [kind, arg] = data.split(";");
       if (kind === "A") {
         this.marks = true;
+        clearTimeout(this.waitTimer);
+        const hadFocus = this.el.contains(document.activeElement);
         this.el.classList.toggle("chat", this.chatActive());
-        this.chat.prompt(this.chatActive());
+        this.chat.prompt(this.chatActive(), this.composing);
+        this.setRaw(false);
+        this.composer.setSecret(false);
+        this.composer.refresh();
+        if (hadFocus) this.focus();
       } else if (kind === "C") {
         this.beginRecord();
+        clearTimeout(this.waitTimer);
         this.chat.begin(this.chatActive());
+        this.composer.refresh();
       } else if (kind === "D") {
         const code = arg === undefined || arg === "" ? null : Number(arg) || 0;
         this.endRecord(code);
         this.chat.finish(code);
+        this.composer.setSecret(false);
+        this.composer.refresh();
       }
       return true;
     });
@@ -152,8 +203,20 @@ export class Pane {
       }
       return true;
     });
+    // Un programa que esconde el cursor (menús con flechas, barras de progreso, fzf…)
+    // necesita la terminal de verdad: se muestra en lugar del campo hasta el próximo prompt.
+    this.term.parser.registerCsiHandler({ prefix: "?", final: "l" }, (params) => {
+      if (this.running && params.includes(25) && this.composing) {
+        this.setRaw(true);
+        this.term.focus();
+      }
+      return false;
+    });
+    this.term.onWriteParsed(() => this.scheduleLive());
     this.term.buffer.onBufferChange((b) => {
+      const hadFocus = this.el.contains(document.activeElement);
       this.el.classList.toggle("alt", b.type === "alternate");
+      if (hadFocus) this.focus();
       this.scheduleFit();
     });
     this.term.onBell(() => this.bell());
@@ -228,6 +291,39 @@ export class Pane {
     this.lastExit = code;
     this.pendingCmd = "";
     this.cmdStarted = 0;
+  }
+
+  /** ¿Se escribe en el campo de texto (vista de chat) y no en la terminal? */
+  get composing(): boolean {
+    return this.chatActive() && !this.raw && !this.el.classList.contains("alt");
+  }
+
+  private setRaw(on: boolean): void {
+    if (this.raw === on) return;
+    this.raw = on;
+    this.el.classList.toggle("raw", on);
+    this.scheduleFit();
+    if (!on && this.el.contains(document.activeElement)) this.composer.focus();
+  }
+
+  private cwdLabel(): string {
+    const home = this.chatHome;
+    let cwd = this.cwd ?? "";
+    if (home && (cwd === home || cwd.startsWith(home + "/"))) cwd = "~" + cwd.slice(home.length);
+    return cwd ? cwd + " ❯" : "❯";
+  }
+
+  private chatHome: string | null = null;
+
+  private scheduleLive(): void {
+    if (this.liveQueued || !this.running || !this.composing) return;
+    this.liveQueued = true;
+    setTimeout(() => {
+      this.liveQueued = false;
+      if (!this.running || !this.composing) return;
+      this.chat.live();
+      this.composer.setSecret(isPasswordPrompt(this.chat.tail()));
+    }, 120);
   }
 
   /** ¿Hay un comando corriendo ahora? (según las marcas del shell) */
@@ -345,14 +441,19 @@ export class Pane {
     this.settings = s;
     Object.assign(this.term.options, Pane.termOptions(s));
     this.applyLayoutVars(s);
-    if (this.marks) this.el.classList.toggle("chat", this.chatActive());
+    if (this.marks) {
+      const hadFocus = this.el.contains(document.activeElement);
+      this.el.classList.toggle("chat", this.chatActive());
+      if (hadFocus) this.focus();
+    }
     this.scheduleFit();
   }
 
   private applyLayoutVars(s: Settings): void {
     this.el.style.setProperty("--pad-x", `${s.paddingX}px`);
     this.el.style.setProperty("--pad-y", `${s.paddingY}px`);
-    this.el.style.setProperty("--composer-min", `${Math.round(s.fontSize * s.lineHeight * 6 + s.paddingY * 2)}px`);
+    this.el.style.setProperty("--composer-min", `${Math.round(s.fontSize * s.lineHeight * 3 + 30)}px`);
+    this.el.style.setProperty("--composer-font", `${s.fontSize}px/${s.lineHeight} ${fontStack(s.fontFamily)}`);
   }
 
   private chatActive(): boolean {
@@ -397,12 +498,18 @@ export class Pane {
 
   /** Escribe en el shell como si lo tecleara el usuario. */
   input(data: string): void {
+    // En el campo de texto, lo que no se ejecuta solo se escribe en el campo.
+    if (this.composing && !this.running && !/[\r\n]/.test(data)) {
+      this.composer.set(data.replace(/^\x15/, ""));
+      return;
+    }
     if (this.ptyId !== null) backend.write(this.ptyId, data);
     this.focus();
   }
 
   focus(): void {
-    this.term.focus();
+    if (this.composing) this.composer.focus();
+    else this.term.focus();
   }
 
   fit(): void {

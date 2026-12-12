@@ -35,7 +35,11 @@ export class SettingsPanel {
   private section: Section = "look";
 
   constructor(private store: SettingsStore) {
-    this.dialog.addEventListener("close", () => document.querySelector<HTMLElement>(".pane.focused .xterm-helper-textarea")?.focus());
+    this.dialog.addEventListener("close", () => {
+      const pane = document.querySelector(".pane.focused");
+      const composer = pane?.classList.contains("chat") && !pane.classList.contains("raw") && !pane.classList.contains("alt");
+      pane?.querySelector<HTMLElement>(composer ? ".composer-input" : ".xterm-helper-textarea")?.focus();
+    });
     this.dialog.addEventListener("click", (e) => e.target === this.dialog && this.dialog.close());
     store.subscribe(() => this.isOpen() && this.syncThemes());
   }

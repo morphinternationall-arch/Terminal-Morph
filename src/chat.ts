@@ -122,6 +122,8 @@ export class ChatLog {
   private outStart: IMarker | undefined;
   private running = false;
   private seenPrompt = false;
+  /** Burbuja con la salida en vivo mientras corre el comando (con el campo de texto). */
+  private liveRow: HTMLElement | null = null;
 
   constructor(private term: Terminal, private onRerun: (cmd: string) => void, private onRunning: (running: boolean) => void, private cwdOf: () => string | null = () => null) {
     this.el.className = "chat-log";
@@ -153,7 +155,8 @@ export class ChatLog {
   }
 
   /** Marca A: hay un prompt nuevo. Si `active`, limpia la zona de escritura. */
-  prompt(active: boolean): void {
+  prompt(active: boolean, orphans = false): void {
+    const wasRunning = this.running;
     if (this.running) this.finish(null); // el shell no avisó el final (p. ej. Ctrl+C)
     if (active) {
       const buf = this.term.buffer.normal;
@@ -162,6 +165,10 @@ export class ChatLog {
       if (!this.seenPrompt && cursorLine > 0) {
         const { html } = bufferHtml(buf, 0, cursorLine);
         if (html) this.add("out", html);
+      } else if (orphans && !wasRunning && cursorLine > 0) {
+        // Un comando que el shell no llegó a correr (p. ej. error de sintaxis): su mensaje no se pierde.
+        const { html, lines } = bufferHtml(buf, 0, cursorLine);
+        if (html && lines >= 2) this.add("out", html, "", true);
       }
       this.term.clear();
     }
@@ -191,9 +198,36 @@ export class ChatLog {
     this.onRunning(true);
   }
 
+  /** Muestra la salida que va saliendo (cuando la terminal está oculta detrás del campo). */
+  live(): void {
+    if (!this.running) return;
+    const buf = this.term.buffer.normal;
+    const start = this.outStart && !this.outStart.isDisposed ? this.outStart.line : 0;
+    const end = buf.baseY + buf.cursorY + 1;
+    const { html } = bufferHtml(buf, start, end);
+    if (!html) return;
+    if (!this.liveRow) this.liveRow = this.add("out", html);
+    else {
+      const pre = this.liveRow.querySelector(".chat-bubble");
+      if (pre) pre.innerHTML = html;
+      const atBottom = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 80;
+      if (atBottom) this.el.scrollTop = this.el.scrollHeight;
+    }
+    this.liveRow.classList.add("live");
+  }
+
+  /** Últimas líneas de la salida en curso (para detectar si pide contraseña). */
+  tail(): string {
+    const buf = this.term.buffer.normal;
+    const y = buf.baseY + buf.cursorY;
+    return buf.getLine(y)?.translateToString(true) ?? "";
+  }
+
   /** Marca D: terminó el comando. */
   finish(code: number | null): void {
     if (!this.running) return;
+    this.liveRow?.remove();
+    this.liveRow = null;
     this.running = false;
     this.onRunning(false);
     const buf = this.term.buffer.normal;
@@ -243,6 +277,7 @@ export class ChatLog {
   }
 
   clear(): void {
+    this.liveRow = null;
     this.el.replaceChildren(this.bar);
     this.bar.hidden = true;
     this.block = null;

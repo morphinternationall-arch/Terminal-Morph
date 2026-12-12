@@ -288,6 +288,7 @@ export class App {
       onTitle: () => this.renderTabs(),
       onExit: (p) => this.closePane(p),
       onRecord: (_p, r) => this.history.add(r),
+      commands: () => this.history.list().map((r) => r.command),
     });
   }
 
