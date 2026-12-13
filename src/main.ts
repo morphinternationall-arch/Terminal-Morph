@@ -24,7 +24,7 @@ async function boot() {
   } catch {
     /* si falla, xterm usa la fuente de respaldo */
   }
-  new App(store).start();
+  await new App(store).start();
 }
 
 void boot();

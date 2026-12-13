@@ -157,6 +157,8 @@ export function parseOsc7(data: string): string | null {
   }
   // Windows: /C:/Users/... → C:/Users/...
   if (/^\/[A-Za-z]:\//.test(path)) path = path.slice(1);
+  // Carpeta de red (UNC) desde PowerShell: ///srv/share → //srv/share
+  else if (path.startsWith("///")) path = path.slice(1);
   return path;
 }
 
@@ -165,6 +167,10 @@ export const baseName = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).p
 
 /** Comillas seguras para pegar una ruta en el shell. */
 export const shellQuote = (p: string) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
+
+const isWindows = typeof navigator !== "undefined" && /Win/.test(navigator.platform);
+/** Comillas para escribir en el shell del usuario: PowerShell en Windows, POSIX en lo demás. */
+export const userQuote = (s: string) => (isWindows ? `'${s.replace(/'/g, "''")}'` : shellQuote(s));
 
 /** ¿El final de la salida es una pregunta de contraseña de ssh? */
 export const isPasswordPrompt = (tail: string) =>

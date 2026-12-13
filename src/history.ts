@@ -68,7 +68,9 @@ export function formatDuration(ms: number): string {
 
 /** Comando y salida listos para pegar en un chat de IA o en un issue. */
 export function recordMarkdown(r: Pick<CommandRecord, "command" | "cwd" | "exitCode" | "durationMs" | "output">, home?: string | null): string {
-  const cwd = r.cwd && home && (r.cwd === home || r.cwd.startsWith(home + "/")) ? "~" + r.cwd.slice(home.length) : r.cwd;
+  // En Windows el shell da C:/Users/x y el sistema C:\Users\x: se comparan iguales.
+  const n = (p: string) => p.replace(/\\/g, "/");
+  const cwd = r.cwd && home && (n(r.cwd) === n(home) || n(r.cwd).startsWith(n(home) + "/")) ? "~" + n(r.cwd).slice(home.length) : r.cwd;
   const meta = [r.exitCode === null ? null : `exit ${r.exitCode}`, formatDuration(r.durationMs)].filter(Boolean).join(" · ");
   const fence = r.output.includes("```") ? "````" : "```";
   const head = `${fence}bash\n# ${cwd ? `cwd: ${cwd} ` : ""}(${meta})\n$ ${r.command}\n`;

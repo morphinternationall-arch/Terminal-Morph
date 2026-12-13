@@ -27,14 +27,57 @@ fn set_blur(window: tauri::WebviewWindow, on: bool) -> bool {
     }
 }
 
+/// Pestañas que pasan a una ventana nueva: la ventana las recoge al abrir.
+#[derive(Default)]
+struct Handoff {
+    next: std::sync::atomic::AtomicU32,
+    pending: std::sync::Mutex<std::collections::HashMap<String, String>>,
+}
+
+/// Abre otra ventana de Terminal Morph en (x, y) con la pestaña arrastrada.
+/// Es async: en Windows crear ventanas desde un comando síncrono se traba.
+#[tauri::command]
+async fn open_window(app: tauri::AppHandle, state: tauri::State<'_, Handoff>, payload: String, x: f64, y: f64) -> Result<(), String> {
+    let n = state.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let label = format!("w{n}");
+    state.pending.lock().unwrap().insert(label.clone(), payload);
+    let builder = tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("index.html".into()))
+        .title("Terminal Morph")
+        .inner_size(1000.0, 680.0)
+        .min_inner_size(520.0, 320.0)
+        .position(x, y);
+    #[cfg(target_os = "macos")]
+    let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true).transparent(true);
+    if let Err(e) = builder.build() {
+        state.pending.lock().unwrap().remove(&label);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn take_handoff(window: tauri::Window, state: tauri::State<'_, Handoff>) -> Option<String> {
+    state.pending.lock().unwrap().remove(window.label())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(pty::PtyState::default())
         .manage(tools::Metrics::default())
         .manage(local::LogState::default())
+        .manage(Handoff::default())
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+            if let tauri::WindowEvent::Destroyed = event {
+                pty::close_owned(&window.state::<pty::PtyState>(), window.label());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             pty::pty_spawn,
+            pty::pty_attach,
+            open_window,
+            take_handoff,
             pty::pty_write,
             pty::pty_resize,
             pty::pty_kill,

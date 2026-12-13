@@ -2,7 +2,8 @@ import type { AiPanel } from "./ai-panel";
 import { getLang, t } from "./i18n";
 import { layoutGraph, type GraphRow } from "./graph";
 import type { ArchivedTab } from "./archive";
-import { baseName, envLoadCommand, localUrl, maskValue, shellQuote, tools, type Commit, type Container, type DockerInfo, type Entry, type EnvInfo, type GitStatus, type Listener } from "./tools";
+import { baseName, envLoadCommand, localUrl, maskValue, shellQuote, userQuote, tools, type Commit, type Container, type DockerInfo, type Entry, type EnvInfo, type GitStatus, type Listener } from "./tools";
+import { isInside } from "./session-state";
 
 export interface SidebarHost {
   /** Abre una pestaña nueva, opcionalmente en una carpeta y con un comando. */
@@ -341,6 +342,8 @@ export class Sidebar {
 
   render(): void {
     const scroll = this.el.querySelector(".sb-scroll")?.scrollTop ?? 0;
+    // Cada sección tiene su propio scroll: se conserva al volver a dibujar.
+    const inner = new Map([...this.el.querySelectorAll<HTMLElement>(".sb-body")].map((b) => [b.dataset.key, b.scrollTop]));
     const sw = (m: "terminal" | "ia", label: string) => {
       const b = h("button", { class: "sb-switch-btn", "aria-pressed": String(this.mode === m) }, label);
       b.addEventListener("click", () => {
@@ -375,10 +378,13 @@ export class Sidebar {
     }
     this.el.replaceChildren(h("div", { class: "sb-switch", role: "group", "aria-label": t("Modo del panel") }, sw("terminal", t("Terminal")), sw("ia", t("IA"))), body);
     body.scrollTop = scroll;
+    body.querySelectorAll<HTMLElement>(".sb-body").forEach((b) => (b.scrollTop = inner.get(b.dataset.key) ?? 0));
   }
 
   private section(title: string, ...children: (Node | null)[]): HTMLElement {
-    return h("section", { class: "sb-section" }, h("h3", {}, title), ...children);
+    // La clave no lleva contadores ni rama ("Puertos · 3" → "Puertos").
+    const key = title.split(" · ")[0];
+    return h("section", { class: "sb-section" }, h("h3", {}, title), h("div", { class: "sb-body", "data-key": key }, ...children));
   }
 
   private stashedSection(): HTMLElement | null {
@@ -424,7 +430,7 @@ export class Sidebar {
   private projectsSection(): HTMLElement {
     const list = h("div", { class: "sb-list" });
     for (const p of this.projects) {
-      const active = !!this.cwd && (this.cwd === p.path || this.cwd.startsWith(p.path + "/"));
+      const active = !!this.cwd && isInside(this.cwd, p.path); // Windows: C:\ vs C:/
       const row = h("button", { class: "sb-row" + (active ? " active" : ""), title: t("{path}\nClic: abrir en una pestaña nueva", { path: p.path }) },
         h("span", { class: "sb-name" }, p.name));
       const del = h("span", { class: "sb-del", role: "button", "aria-label": t("Quitar {name}", { name: p.name }), title: t("Quitar de la lista") }, "×");
@@ -461,9 +467,9 @@ export class Sidebar {
         }, h("span", { class: "sb-caret", "aria-hidden": "true" }, e.is_dir ? (open ? "▾" : "▸") : ""), e.name);
         if (e.is_dir) {
           row.addEventListener("click", () => void this.toggleDir(e.path));
-          row.addEventListener("dblclick", () => this.host.type(`cd ${shellQuote(e.path)}\r`));
+          row.addEventListener("dblclick", () => this.host.type(`cd ${userQuote(e.path)}\r`));
         } else {
-          row.addEventListener("click", (ev) => (ev.altKey ? this.host.type(shellQuote(e.path) + " ") : this.host.openFile(e.path)));
+          row.addEventListener("click", (ev) => (ev.altKey ? this.host.type(userQuote(e.path) + " ") : this.host.openFile(e.path)));
         }
         tree.append(row);
         if (e.is_dir && open) walk(e.path, depth + 1);
@@ -487,7 +493,7 @@ export class Sidebar {
       const rel = (f.path.split(" -> ").pop() ?? f.path).replace(/^"|"$/g, "");
       const full = `${(g.root || this.cwd || "").replace(/[\\/]+$/, "")}/${rel}`;
       row.addEventListener("click", (ev) =>
-        ev.altKey || kind === "del" || f.path.endsWith("/") ? this.host.type(shellQuote(f.path) + " ") : this.host.openFile(full));
+        ev.altKey || kind === "del" || f.path.endsWith("/") ? this.host.type(userQuote(f.path) + " ") : this.host.openFile(full));
       list.append(row);
     }
     if (g.files.length > 40) list.append(h("p", { class: "sb-muted" }, t("y {n} más…", { n: g.files.length - 40 })));

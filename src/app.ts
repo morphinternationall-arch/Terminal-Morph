@@ -21,6 +21,7 @@ import { Sidebar } from "./sidebar";
 import { baseName, formatMetrics, localUrl, shellQuote, tools, type Listener, type Metrics } from "./tools";
 import { applyUiTheme, resolveTheme } from "./themes";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Settings } from "./settings";
 
 interface Tab {
@@ -181,6 +182,7 @@ export class App {
         }, 0);
       } else last = { id: tab.id, at: now };
     });
+    this.tabbar.addEventListener("pointerdown", (e) => this.dragTab(e));
     document.getElementById("open-settings")!.addEventListener("click", () => this.settingsPanel.open());
     window.addEventListener("keydown", (e) => this.onKey(e), { capture: true });
     backend.onExit((id) => {
@@ -204,7 +206,19 @@ export class App {
     document.getElementById("sidebar")?.setAttribute("aria-label", t("Panel lateral"));
   }
 
-  start(): void {
+  async start(): Promise<void> {
+    // Ventana abierta al arrastrar una pestaña fuera: trae esa pestaña y no
+    // toca las pestañas guardadas (esas son de la ventana principal).
+    if (isTauri() && getCurrentWindow().label !== "main") {
+      this.persist = false;
+      const raw = await invoke<string | null>("take_handoff").catch(() => null);
+      const h = raw ? (JSON.parse(raw) as { tab: SavedTab; ptys: (number | null)[]; transcripts: string[] }) : null;
+      if (h?.tab) {
+        this.restoreTab(h.tab, h.transcripts, h.ptys);
+        this.activate(0);
+      } else this.newTab();
+      return;
+    }
     const saved = workspaceStore.load();
     if (saved) {
       this.restoring = true;
@@ -227,6 +241,8 @@ export class App {
   // ---------- Pestañas guardadas ----------
 
   private restoring = false;
+  /** Solo la ventana principal guarda sus pestañas. */
+  private persist = true;
   private quitting = false;
   private saveTimer = 0;
 
@@ -238,7 +254,7 @@ export class App {
   }
 
   private saveNow(): void {
-    if (this.restoring || this.quitting || !this.tabs.length) return;
+    if (this.restoring || this.quitting || !this.persist || !this.tabs.length) return;
     clearTimeout(this.saveTimer);
     workspaceStore.save({
       active: Math.max(0, this.active),
@@ -246,7 +262,7 @@ export class App {
     });
   }
 
-  private restoreTab(saved: SavedTab, transcripts: string[] = []): void {
+  private restoreTab(saved: SavedTab, transcripts: string[] = [], ptys: (number | null)[] = []): void {
     const session = saved.sessionId ? this.sessions.find((x) => x.id === saved.sessionId) : undefined;
     const starts: { pane: Pane; cwd: string | null; input?: string }[] = [];
     const root = deserialize(saved.root, (cwd, i) => {
@@ -266,7 +282,7 @@ export class App {
     // Las pestañas restauradas empiezan ocultas: sin WebGL hasta que se muestren.
     starts.forEach((s, i) => {
       s.pane.suspendGpu();
-      void s.pane.start(s.cwd ?? undefined, s.input, transcripts[i]);
+      void s.pane.start(s.cwd ?? undefined, s.input, transcripts[i], ptys[i] ?? undefined);
     });
   }
 
@@ -638,6 +654,7 @@ export class App {
     this.saveWorkspace();
     if (this.tabs.length === 0) {
       this.active = -1;
+      if (!this.persist) return void getCurrentWindow().close(); // ventana extra sin pestañas: se cierra
       this.newTab();
       return;
     }
@@ -830,7 +847,7 @@ export class App {
       if (tab.stashed) return;
       const t_ = tab;
       const btn = document.createElement("button");
-      btn.className = "tab" + (i === this.active ? " active" : "");
+      btn.className = "tab" + (i === this.active ? " active" : "") + (tab === this.dragged ? " dragging" : "") + (tab === this.dragged && this.tearing ? " tearing" : "");
       const label = document.createElement("span");
       label.className = "tab-label";
       const n = leaves(t_.root).length;
@@ -883,6 +900,89 @@ export class App {
     });
     this.tabbar.replaceChildren(frag);
     this.renderStatus();
+  }
+
+  // ---------- Arrastrar pestañas ----------
+
+  private dragged?: Tab;
+  private tearing = false;
+
+  /** Arrastrar una pestaña la reordena; soltarla fuera de la ventana (o lejos de la barra) la pasa a una ventana nueva. */
+  private dragTab(e: PointerEvent): void {
+    const target = e.target as HTMLElement;
+    const btn = target.closest<HTMLElement>(".tab");
+    if (!btn || e.button !== 0 || this.renaming || target.closest(".tab-close, .tab-archive, .tab-rename")) return;
+    const tab = this.tabs[Number(btn.dataset.index)];
+    if (!tab) return;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    const canTear = isTauri() && !tab.sessionId && this.tabs.filter((x) => !x.stashed).length > 1;
+    const away = (ev: PointerEvent) => {
+      if (!canTear) return false;
+      const bar = this.tabbar.getBoundingClientRect();
+      const outside = ev.clientX < 0 || ev.clientY < 0 || ev.clientX > window.innerWidth || ev.clientY > window.innerHeight;
+      return outside || ev.clientY > bar.bottom + 80;
+    };
+    const move = (ev: PointerEvent) => {
+      if (!this.dragged) {
+        if (Math.abs(ev.clientX - x0) < 6 && Math.abs(ev.clientY - y0) < 6) return;
+        this.dragged = tab;
+        this.tabbar.setPointerCapture(ev.pointerId);
+        document.body.classList.add("dragging-tab");
+      }
+      // Cruzar la mitad de la pestaña vecina las intercambia.
+      const over = [...this.tabbar.querySelectorAll<HTMLElement>(".tab")].find((el) => {
+        const r = el.getBoundingClientRect();
+        return ev.clientX >= r.left && ev.clientX < r.right;
+      });
+      const other = over ? this.tabs[Number(over.dataset.index)] : undefined;
+      if (other && other !== tab) {
+        const from = this.tabs.indexOf(tab);
+        const to = this.tabs.indexOf(other);
+        const r = over!.getBoundingClientRect();
+        const mid = r.left + r.width / 2;
+        if ((from < to && ev.clientX > mid) || (from > to && ev.clientX < mid)) {
+          const current = this.tab;
+          this.tabs.splice(from, 1);
+          this.tabs.splice(to, 0, tab);
+          if (current) this.active = this.tabs.indexOf(current);
+        }
+      }
+      this.tearing = away(ev);
+      this.renderTabs();
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (!this.dragged) return;
+      document.body.classList.remove("dragging-tab");
+      const tear = ev.type === "pointerup" && away(ev);
+      this.dragged = undefined;
+      this.tearing = false;
+      this.renderTabs();
+      this.saveWorkspace();
+      if (tear) void this.tearOff(tab, ev.screenX, ev.screenY);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  }
+
+  /** Pasa la pestaña (con sus shells corriendo) a una ventana nueva en (x, y). */
+  private async tearOff(tab: Tab, x: number, y: number): Promise<void> {
+    const panes = leaves(tab.root);
+    const payload = JSON.stringify({ tab: this.savedTab(tab), ptys: panes.map((p) => p.ptyId), transcripts: panes.map((p) => p.snapshot()) });
+    try {
+      await invoke("open_window", { payload, x: Math.max(0, x - 120), y: Math.max(0, y - 20) });
+    } catch (e) {
+      console.error(e);
+      return;
+    }
+    const i = this.tabs.indexOf(tab);
+    if (i < 0) return;
+    panes.forEach((p) => p.detach()); // los shells siguen vivos en la otra ventana
+    this.closeTab(i, true);
   }
 
   private renderStatus(): void {

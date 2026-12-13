@@ -52,6 +52,14 @@ pub struct GitStatus {
     files: Vec<GitFile>,
 }
 
+/// git sin ventana y con rutas tal cual: sin `core.quotepath=off`, un
+/// archivo como `año.txt` sale como `"a\303\261o.txt"` y no se puede abrir ni aprobar.
+pub fn git_cmd() -> std::process::Command {
+    let mut cmd = crate::proc::quiet(git_binary());
+    cmd.args(["-c", "core.quotepath=off"]);
+    cmd
+}
+
 /// Rutas donde suele estar git: las apps abiertas desde Finder tienen un PATH mínimo.
 pub fn git_binary() -> PathBuf {
     for p in ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"] {
@@ -88,7 +96,7 @@ pub fn parse_status(out: &str) -> GitStatus {
 /// Estado de Git de la carpeta, o `None` si no es un repositorio.
 #[tauri::command(async)]
 pub fn git_status(path: String) -> Option<GitStatus> {
-    let out = crate::proc::quiet(git_binary())
+    let out = git_cmd()
         .args(["-C", &path, "status", "--porcelain=v1", "-b", "--untracked-files=normal"])
         .output()
         .ok()?;
@@ -97,7 +105,7 @@ pub fn git_status(path: String) -> Option<GitStatus> {
     }
     let mut st = parse_status(&String::from_utf8_lossy(&out.stdout));
     st.files.truncate(200);
-    if let Ok(o) = crate::proc::quiet(git_binary()).args(["-C", &path, "rev-parse", "--show-toplevel"]).output() {
+    if let Ok(o) = git_cmd().args(["-C", &path, "rev-parse", "--show-toplevel"]).output() {
         st.root = String::from_utf8_lossy(&o.stdout).trim().to_string();
     }
     Some(st)
@@ -249,7 +257,7 @@ pub fn parse_log(out: &str) -> Vec<Commit> {
 #[tauri::command(async)]
 pub fn git_log(path: String, limit: Option<u32>) -> Vec<Commit> {
     let n = format!("-n{}", limit.unwrap_or(80).min(500));
-    let out = crate::proc::quiet(git_binary())
+    let out = git_cmd()
         .args(["-C", &path, "log", "--all", "--topo-order", &n, "--date=relative"])
         .arg("--pretty=format:%H%x1f%P%x1f%s%x1f%an%x1f%ad%x1f%D%x1e")
         .output();
@@ -278,7 +286,8 @@ pub fn read_text_file(path: String) -> Result<String, String> {
 /// Guarda el archivo: escribe a un temporal y lo renombra, para no dejarlo a medias.
 #[tauri::command(async)]
 pub fn write_text_file(path: String, content: String) -> Result<(), String> {
-    let target = PathBuf::from(&path);
+    // Si es un enlace (p. ej. ~/.zshrc → repo de dotfiles), se guarda en el archivo real.
+    let target = std::fs::canonicalize(&path).unwrap_or_else(|_| PathBuf::from(&path));
     let dir = target.parent().ok_or("ruta inválida")?;
     let name = target.file_name().ok_or("ruta inválida")?.to_string_lossy();
     let tmp = dir.join(format!(".{name}.morph-tmp"));

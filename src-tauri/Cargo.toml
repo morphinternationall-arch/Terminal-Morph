@@ -1,6 +1,6 @@
 [package]
 name = "terminal-morph"
-version = "0.3.1"
+version = "0.3.2"
 description = "Terminal personalizable para macOS"
 edition = "2021"
 rust-version = "1.77"

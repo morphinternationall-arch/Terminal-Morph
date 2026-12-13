@@ -307,7 +307,7 @@ pub fn kill_session_procs(pids: Vec<u32>, dir: Option<String>) -> Result<u32, St
 // ---------- Contexto para los agentes ----------
 
 fn git_text(dir: &str, args: &[&str]) -> String {
-    crate::proc::quiet(crate::tools::git_binary())
+    crate::tools::git_cmd()
         .arg("-C")
         .arg(dir)
         .args(args)

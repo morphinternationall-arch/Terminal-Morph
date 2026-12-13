@@ -1,0 +1,2 @@
+# Los scripts de shell se incrustan en la app: con CRLF bash falla en Windows.
+src-tauri/shell/** text eol=lf

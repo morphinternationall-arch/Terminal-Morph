@@ -1,13 +1,12 @@
 //! Espacio de IA: detectar agentes, copias aisladas (git worktree) y revisión
 //! de los cambios que hace cada sesión.
 
-use crate::tools::git_binary;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
 fn git(dir: &str, args: &[&str]) -> Result<Output, String> {
-    crate::proc::quiet(git_binary()).arg("-C").arg(dir).args(args).output().map_err(|e| format!("no se pudo correr git: {e}"))
+    crate::tools::git_cmd().arg("-C").arg(dir).args(args).output().map_err(|e| format!("no se pudo correr git: {e}"))
 }
 
 /// Corre git y devuelve su salida, o el error que imprimió.
@@ -28,7 +27,6 @@ fn home() -> Option<PathBuf> {
 /// Busca un programa: primero en las carpetas típicas (las apps abiertas desde
 /// Finder tienen un PATH mínimo) y luego preguntándole al shell de login.
 fn find_program(name: &str) -> Option<String> {
-    let exe = if cfg!(windows) { format!("{name}.cmd") } else { name.to_string() };
     let mut dirs: Vec<PathBuf> = vec![];
     if let Some(h) = home() {
         for d in [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin", "AppData/Roaming/npm"] {
@@ -42,7 +40,8 @@ fn find_program(name: &str) -> Option<String> {
         dirs.extend(std::env::split_paths(&path));
     }
     for d in dirs {
-        for cand in [d.join(&exe), d.join(name)] {
+        let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ""] } else { &[""] };
+        for cand in exts.iter().map(|e| d.join(format!("{name}{e}"))) {
             if cand.is_file() {
                 return Some(cand.to_string_lossy().into_owned());
             }
@@ -297,7 +296,7 @@ mod tests {
     use super::*;
 
     fn run(dir: &Path, args: &[&str]) {
-        let o = crate::proc::quiet(git_binary()).arg("-C").arg(dir).args(args).output().unwrap();
+        let o = crate::tools::git_cmd().arg("-C").arg(dir).args(args).output().unwrap();
         assert!(o.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&o.stderr));
     }
 

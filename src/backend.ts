@@ -19,6 +19,8 @@ export interface PtyBackend {
   write(id: number, data: string): void;
   resize(id: number, cols: number, rows: number): void;
   kill(id: number): void;
+  /** Recibe la salida de un shell que ya corre (pestaña traída de otra ventana). */
+  attach(id: number, cols: number, rows: number, onData: (data: Uint8Array | string) => void): Promise<void>;
   onExit(cb: (id: number) => void): void;
 }
 
@@ -38,6 +40,11 @@ class TauriBackend implements PtyBackend {
       inputColor: opts.inputColor ?? null,
       shell: opts.shell || null,
     });
+  }
+  async attach(id: number, cols: number, rows: number, onData: (d: Uint8Array | string) => void) {
+    const ch = new Channel<ArrayBuffer | number[]>();
+    ch.onmessage = (msg) => onData(msg instanceof ArrayBuffer ? new Uint8Array(msg) : Uint8Array.from(msg));
+    await invoke("pty_attach", { onData: ch, id, cols, rows });
   }
   write(id: number, data: string) {
     void invoke("pty_write", { id, data }).catch(() => {});
@@ -111,6 +118,9 @@ class DemoBackend implements PtyBackend {
     return `demo: ${cmd}: comando no disponible en el modo demostración\r\n`;
   }
   resize() {}
+  async attach() {
+    throw new Error("demo");
+  }
   kill(id: number) {
     if (this.sessions.delete(id)) setTimeout(() => this.exitCb(id), 0);
   }
