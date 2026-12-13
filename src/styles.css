@@ -75,8 +75,13 @@ body.sidebar-hidden #sidebar { display: none; }
 .sb-ia .sb-muted { margin: 0; color: var(--muted); }
 
 /* Paneles */
-.tab-content { position: absolute; inset: 0; display: flex; }
-.tab-content.hidden { visibility: hidden; pointer-events: none; }
+/* Cada pestaña y cada terminal en su propia capa del compositor. Con la ventana
+   translúcida de macOS, WebKit no siempre borra lo que se pintó antes en una zona
+   transparente: el texto de otra pestaña (o de la terminal escondida en la vista de
+   chat) se quedaba encimado. Ocultar con opacity sobre una capa propia lo resuelve
+   el compositor, sin depender de que se vuelva a pintar esa zona. */
+.tab-content { position: absolute; inset: 0; display: flex; will-change: opacity; }
+.tab-content.hidden { visibility: hidden; opacity: 0; pointer-events: none; }
 .tab-content > * { flex: 1; min-width: 0; min-height: 0; }
 .split { display: flex; width: 100%; height: 100%; }
 .split.column { flex-direction: column; }
@@ -89,7 +94,7 @@ body.sidebar-hidden #sidebar { display: none; }
 body.resizing-col, body.resizing-col * { cursor: col-resize !important; }
 body.resizing-row, body.resizing-row * { cursor: row-resize !important; }
 .pane { position: relative; display: flex; flex-direction: column; background: var(--bg); overflow: hidden; }
-.term-host { flex: 1; min-height: 0; padding: var(--pad-y, 10px) 4px 4px var(--pad-x, 12px); }
+.term-host { flex: 1; min-height: 0; will-change: opacity; padding: var(--pad-y, 10px) 4px 4px var(--pad-x, 12px); }
 .pane .xterm { height: 100%; }
 .pane.bell::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: var(--accent); animation: bell .25s ease-out forwards; }
 @keyframes bell { from { opacity: .18; } to { opacity: 0; } }
@@ -99,7 +104,7 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; }
 .pane.chat .chat-log { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 14px var(--pad-x, 12px) 10px; user-select: text; -webkit-user-select: text; }
 /* La terminal queda detrás (mismo tamaño que el panel) y abajo hay un campo de texto. */
 .composer { display: none; }
-.pane.chat .term-host { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.pane.chat .term-host { position: absolute; inset: 0; visibility: hidden; opacity: 0; pointer-events: none; }
 .pane.chat .composer { display: flex; flex-direction: column; gap: 4px; flex: 0 0 19%; min-height: min(var(--composer-min, 72px), 40%); margin: 0 var(--pad-x, 12px) 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--chrome) 60%, transparent); cursor: text; }
 .pane.chat .composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
 .composer-top { display: flex; justify-content: space-between; gap: 12px; font: 11px "JetBrains Mono", ui-monospace, monospace; color: var(--muted); white-space: nowrap; overflow: hidden; }
@@ -112,10 +117,10 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; }
 .pane.chat.running .composer { border-style: dashed; }
 /* Escribiendo directo en la terminal (Tab, Ctrl+R o un programa interactivo). */
 .pane.chat.raw .composer { display: none; }
-.pane.chat.raw .term-host { position: static; visibility: inherit; pointer-events: auto; flex: 0 0 19%; min-height: min(var(--composer-min, 72px), 40%); border-top: 1px solid var(--line); background: color-mix(in srgb, var(--chrome) 45%, transparent); }
+.pane.chat.raw .term-host { position: static; visibility: inherit; opacity: 1; pointer-events: auto; flex: 0 0 19%; min-height: min(var(--composer-min, 72px), 40%); border-top: 1px solid var(--line); background: color-mix(in srgb, var(--chrome) 45%, transparent); }
 .chat-msg.live .chat-bubble { border-style: dashed; }
 .pane.chat.alt .chat-log, .pane.chat.alt .composer { display: none; }
-.pane.chat.alt .term-host { position: static; visibility: inherit; pointer-events: auto; flex: 1; border-top: 0; background: none; }
+.pane.chat.alt .term-host { position: static; visibility: inherit; opacity: 1; pointer-events: auto; flex: 1; border-top: 0; background: none; }
 .chat-msg { display: flex; flex-direction: column; max-width: 88%; gap: 3px; }
 .chat-msg.me { align-self: flex-end; align-items: flex-end; }
 .chat-msg.out { align-self: flex-start; align-items: flex-start; }
