@@ -7,7 +7,7 @@ import { backend } from "./backend";
 import { ChatLog } from "./chat";
 import { Composer } from "./composer";
 import { fontStack, type Settings } from "./settings";
-import { resolveTheme, terminalTheme } from "./themes";
+import { inputTextStyle, resolveTheme, terminalTheme } from "./themes";
 import { isPasswordPrompt, parseOsc7, tools } from "./tools";
 
 /** Un comando que corrió en el panel (según las marcas del shell). */
@@ -462,6 +462,9 @@ export class Pane {
     this.el.style.setProperty("--pad-y", `${s.paddingY}px`);
     this.el.style.setProperty("--composer-min", `${Math.round(s.fontSize * s.lineHeight * 3 + 30)}px`);
     this.el.style.setProperty("--composer-font", `${s.fontSize}px/${s.lineHeight} ${fontStack(s.fontFamily)}`);
+    const input = inputTextStyle(resolveTheme(s.theme, s.customThemes), { highlight: s.highlightInput, underline: s.underlineInput, color: s.inputColor });
+    this.el.style.setProperty("--input-color", input.color);
+    this.el.style.setProperty("--input-deco", input.decoration);
   }
 
   private chatActive(): boolean {

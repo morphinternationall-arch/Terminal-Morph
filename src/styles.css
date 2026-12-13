@@ -110,8 +110,10 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; }
 .composer-top { display: flex; justify-content: space-between; gap: 12px; font: 11px "JetBrains Mono", ui-monospace, monospace; color: var(--muted); white-space: nowrap; overflow: hidden; }
 .composer-cwd { overflow: hidden; text-overflow: ellipsis; }
 .composer-hint { opacity: .7; overflow: hidden; text-overflow: ellipsis; }
-.composer-input { flex: 1; min-height: 0; width: 100%; resize: none; border: 0; outline: 0; padding: 0; background: transparent; color: var(--fg); font: var(--composer-font, 13px/1.45 "JetBrains Mono", ui-monospace, monospace); caret-color: var(--accent); }
+.composer-input { flex: 1; min-height: 0; width: 100%; resize: none; border: 0; outline: 0; padding: 0; background: transparent; color: var(--input-color, var(--fg)); font: var(--composer-font, 13px/1.45 "JetBrains Mono", ui-monospace, monospace); caret-color: var(--accent); }
 .composer-input:focus-visible { outline: none; }
+/* Lo que escribes: mismo color y subrayado que en el shell (Ajustes › Escritura y chat). */
+.composer-input:not(:placeholder-shown) { text-decoration: var(--input-deco, none); text-underline-offset: 3px; }
 .composer-input::placeholder { color: var(--muted); opacity: .7; }
 .composer-input.secret { -webkit-text-security: disc; }
 .pane.chat.running .composer { border-style: dashed; }

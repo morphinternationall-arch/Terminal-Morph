@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { customFrom, fromCustom, mix, resolveTheme, sanitizeCustom, terminalTheme, THEME_IDS, THEMES, withAlpha } from "../src/themes";
+import { customFrom, fromCustom, inputTextStyle, mix, resolveTheme, sanitizeCustom, terminalTheme, THEME_IDS, THEMES, withAlpha } from "../src/themes";
 import { sanitize } from "../src/settings";
 import { formatMetrics, formatRate } from "../src/tools";
 import { xterm256 } from "../src/chat";
@@ -56,5 +56,11 @@ describe("métricas y colores de la vista de chat", () => {
     expect(xterm256(16)).toBe("#000000");
     expect(xterm256(196)).toBe("#ff0000");
     expect(xterm256(232)).toBe("#080808");
+  });
+
+  it("el color de lo que escribes sale de la paleta del tema", () => {
+    const th = THEMES.tinta;
+    expect(inputTextStyle(th, { highlight: true, underline: true, color: "red" })).toEqual({ color: th.terminal.red, decoration: "underline" });
+    expect(inputTextStyle(th, { highlight: false, underline: false, color: "red" })).toEqual({ color: th.terminal.foreground, decoration: "none" });
   });
 });

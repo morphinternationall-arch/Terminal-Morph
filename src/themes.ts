@@ -285,6 +285,15 @@ export function terminalTheme(theme: Theme, opacity = 1): ITheme {
   return { ...theme.terminal, background: withAlpha(theme.ui.bg, opacity) };
 }
 
+/** Color y subrayado de lo que escribes, para el campo de la vista de chat (igual que en el shell). */
+export function inputTextStyle(theme: Theme, opts: { highlight: boolean; underline: boolean; color: string }): { color: string; decoration: string } {
+  const ansi = theme.terminal[opts.color as keyof ITheme];
+  return {
+    color: opts.highlight && typeof ansi === "string" ? ansi : String(theme.terminal.foreground ?? theme.ui.fg),
+    decoration: opts.underline ? "underline" : "none",
+  };
+}
+
 export function applyUiTheme(theme: Theme, opacity = 1, root: HTMLElement = document.documentElement): void {
   for (const [k, v] of Object.entries(theme.ui)) root.style.setProperty(`--${k}`, v);
   // Superficies de la ventana: se vuelven translúcidas con la opacidad.
