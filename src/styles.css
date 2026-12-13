@@ -112,10 +112,10 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; }
 .pane.chat.running .composer { border-style: dashed; }
 /* Escribiendo directo en la terminal (Tab, Ctrl+R o un programa interactivo). */
 .pane.chat.raw .composer { display: none; }
-.pane.chat.raw .term-host { position: static; visibility: visible; pointer-events: auto; flex: 0 0 19%; min-height: min(var(--composer-min, 72px), 40%); border-top: 1px solid var(--line); background: color-mix(in srgb, var(--chrome) 45%, transparent); }
+.pane.chat.raw .term-host { position: static; visibility: inherit; pointer-events: auto; flex: 0 0 19%; min-height: min(var(--composer-min, 72px), 40%); border-top: 1px solid var(--line); background: color-mix(in srgb, var(--chrome) 45%, transparent); }
 .chat-msg.live .chat-bubble { border-style: dashed; }
 .pane.chat.alt .chat-log, .pane.chat.alt .composer { display: none; }
-.pane.chat.alt .term-host { position: static; visibility: visible; pointer-events: auto; flex: 1; border-top: 0; background: none; }
+.pane.chat.alt .term-host { position: static; visibility: inherit; pointer-events: auto; flex: 1; border-top: 0; background: none; }
 .chat-msg { display: flex; flex-direction: column; max-width: 88%; gap: 3px; }
 .chat-msg.me { align-self: flex-end; align-items: flex-end; }
 .chat-msg.out { align-self: flex-start; align-items: flex-start; }
