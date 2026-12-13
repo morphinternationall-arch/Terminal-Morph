@@ -434,3 +434,12 @@ body.eco *, body.eco *::before, body.eco *::after { animation: none !important; 
 .status-flash { color: var(--accent); }
 .status-update { border: 0; border-radius: 6px; padding: 0 8px; height: 18px; background: var(--accent); color: var(--onAccent, #fff); font: inherit; font-size: 11px; cursor: pointer; }
 .status-eco { color: #6fe3a2; }
+
+/* Actualizaciones: punto en el engranaje y en la pestaña de Ajustes. */
+#open-settings, .set-tabs button { position: relative; }
+#open-settings.has-update::after, .set-tabs button.has-update::after { content: ""; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--chrome); }
+.upd-status { margin: 0 0 8px; color: var(--muted); font-size: 12.5px; }
+.upd-card { display: flex; flex-direction: column; gap: 8px; margin: 0 0 10px; padding: 12px; border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.upd-notes { margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; font: 12px/1.45 "JetBrains Mono", ui-monospace, monospace; color: var(--muted); user-select: text; -webkit-user-select: text; }
+.upd-ok { margin: 0; font-size: 12.5px; color: var(--fg); }
+.upd-err { margin: 0 0 8px; font-size: 12.5px; color: var(--bad, #ff7a85); }

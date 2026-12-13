@@ -135,7 +135,10 @@ export const tools = {
   diagnostics: (): Promise<Record<string, unknown>> =>
     isTauri() ? invoke("diagnostics") : Promise.resolve({ app_version: "demo", os: navigator.userAgent, arch: "?", default_shell: "/bin/zsh", shells: [], tools: [], cpus: 0, memory_gb: 0 }),
   fetchUpdateManifest: (url: string): Promise<string> =>
-    isTauri() ? invoke("fetch_update_manifest", { url }) : Promise.resolve(JSON.stringify({ version: "9.9.9", notes: "Versión de ejemplo", url: "https://example.com" })),
+    isTauri() ? invoke("fetch_update_manifest", { url }) : Promise.resolve(JSON.stringify({ tag_name: "v9.9.9", body: "Versión de ejemplo", html_url: "https://github.com/morphinternationall-arch/Terminal-Morph/releases/tag/v9.9.9", assets: [{ name: "Terminal.Morph_9.9.9_universal.dmg", browser_download_url: "https://github.com/morphinternationall-arch/Terminal-Morph/releases/download/v9.9.9/Terminal.Morph_9.9.9_universal.dmg" }] })),
+  /** Descarga el instalador a Descargas y lo abre; devuelve dónde quedó. */
+  downloadUpdate: (url: string): Promise<string> =>
+    isTauri() ? invoke("download_update", { url }) : new Promise((r) => setTimeout(() => r("~/Downloads/" + (url.split("/").pop() ?? "instalador")), 800)),
   openExternal: (url: string): Promise<void> => (isTauri() ? invoke("open_external", { url }) : Promise.resolve(void window.open(url, "_blank"))),
   async pickFolder(): Promise<string | null> {
     if (!isTauri()) return "/demo";
