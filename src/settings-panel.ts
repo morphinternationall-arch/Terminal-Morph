@@ -4,6 +4,7 @@ import {
 } from "./settings";
 import { LANGS, t, type Lang } from "./i18n";
 import { tools } from "./tools";
+import { updates, type UpdateState } from "./updates";
 
 /** Shells instalados (para sugerirlos en Ajustes). */
 let shellOptions: { name: string; path: string }[] = [];
@@ -13,12 +14,13 @@ import { customFrom, resolveTheme, THEME_IDS, type CustomTheme, type Theme } fro
 const FONTS = ["JetBrains Mono", "SF Mono", "Menlo", "Monaco", "Fira Code", "Cascadia Code"];
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform) || navigator.userAgent.includes("Mac OS");
 
-type Section = "look" | "text" | "input" | "terminal";
+export type Section = "look" | "text" | "input" | "terminal" | "updates";
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "look", label: "Apariencia" },
   { id: "text", label: "Texto" },
   { id: "input", label: "Escritura y chat" },
   { id: "terminal", label: "Terminal" },
+  { id: "updates", label: "Actualizaciones" },
 ];
 
 const COLOR_LABEL: Record<InputColor, string> = {
@@ -42,13 +44,18 @@ export class SettingsPanel {
     });
     this.dialog.addEventListener("click", (e) => e.target === this.dialog && this.dialog.close());
     store.subscribe(() => this.isOpen() && this.syncThemes());
+    updates.subscribe(() => {
+      if (this.isOpen() && this.section === "updates") this.render();
+      this.dialog.querySelector('[data-section="updates"]')?.classList.toggle("has-update", !!updates.get().info);
+    });
   }
 
   isOpen(): boolean {
     return this.dialog.open;
   }
 
-  open(): void {
+  open(section?: Section): void {
+    if (section) this.section = section;
     this.render();
     this.dialog.showModal();
   }
@@ -178,22 +185,50 @@ export class SettingsPanel {
         <label>${t("Rendimiento")}
           <select name="perf">${(["auto", "normal", "ahorro"] as PerfMode[]).map((m) => `<option value="${m}" ${m === s.perfMode ? "selected" : ""}>${t({ auto: "Automático (ahorra con batería o carga alta)", normal: "Normal", ahorro: "Ahorro siempre" }[m])}</option>`).join("")}</select>
         </label>
-        <label>${t("Canal de actualizaciones")} <input name="updateUrl" value="${attr(s.updateUrl)}" placeholder="https://…/latest.json"></label>
       </section>
       <section class="checks inline">
-        <button type="button" class="rv-btn" data-act="updates">${t("Buscar actualizaciones")}</button>
         <button type="button" class="rv-btn" data-act="diagnostics">${t("Exportar diagnóstico")}</button>
       </section>
       <p class="hint">${t("Atajos: ⌘T nueva pestaña · ⌘D dividir a la derecha · ⌘⇧D dividir abajo · ⌘W cerrar panel · ⌘⌥ flechas para moverte entre paneles · ⌘+ y ⌘− tamaño de letra")}</p>`;
   }
 
+  private updatesHtml(s: Settings): string {
+    const u: UpdateState = updates.get();
+    const when = u.checkedAt ? new Date(u.checkedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
+    let status: string;
+    if (u.checking) status = `<p class="upd-status">${t("Buscando…")}</p>`;
+    else if (u.info) {
+      const i = u.info;
+      const action = u.downloaded
+        ? `<p class="upd-ok">${t("Descargado en {path}. Se abrió el instalador: en Mac arrastra la app a Aplicaciones y reemplaza la anterior; en Windows sigue el asistente. Luego vuelve a abrir Terminal Morph.", { path: attr(u.downloaded) })}</p>`
+        : `<button type="button" class="rv-btn primary" data-act="install" ${u.downloading ? "disabled" : ""}>${u.downloading ? t("Descargando…") : i.asset ? t("Descargar e instalar {v}", { v: attr(i.version) }) : t("Abrir la descarga de {v}", { v: attr(i.version) })}</button>`;
+      status = `<div class="upd-card">
+          <strong>${t("Hay una versión nueva: {v}", { v: attr(i.version) })}</strong>
+          ${i.notes ? `<pre class="upd-notes">${attr(i.notes)}</pre>` : ""}
+          <div class="checks inline">${action}${i.page ? `<button type="button" class="rv-btn" data-act="release-page">${t("Ver en GitHub")}</button>` : ""}</div>
+        </div>`;
+    } else if (u.checkedAt) status = `<p class="upd-status">${t("Ya tienes la última versión ({v})", { v: attr(u.current) })}</p>`;
+    else status = "";
+    return `
+      <section>
+        <p class="upd-status">${t("Versión instalada: {v}", { v: attr(u.current || "—") })}${when ? ` · ${t("revisado {when}", { when: attr(when) })}` : ""}</p>
+        ${status}
+        ${u.error ? `<p class="upd-err">${attr(u.error)}</p>` : ""}
+        <div class="checks inline"><button type="button" class="rv-btn" data-act="updates" ${u.checking ? "disabled" : ""}>${t("Buscar actualizaciones")}</button></div>
+        <p class="hint">${t("Se revisa sola al abrir la app y una vez al día, en los Releases de GitHub del proyecto.")}</p>
+      </section>
+      <section class="grid2">
+        <label>${t("Canal propio (opcional)")} <input name="updateUrl" value="${attr(s.updateUrl)}" placeholder="https://…/latest.json"></label>
+      </section>`;
+  }
+
   private render(): void {
     const s = this.store.get();
-    const body = { look: this.lookHtml, text: this.textHtml, input: this.inputHtml, terminal: this.terminalHtml }[this.section].call(this, s);
+    const body = { look: this.lookHtml, text: this.textHtml, input: this.inputHtml, terminal: this.terminalHtml, updates: this.updatesHtml }[this.section].call(this, s);
     this.dialog.innerHTML = `
       <form method="dialog" class="settings-body">
         <header><h2>${t("Ajustes")}</h2><button class="icon-btn" value="close" aria-label="${t("Cerrar ajustes")}">×</button></header>
-        <nav class="set-tabs" role="tablist">${SECTIONS.map((x) => `<button type="button" role="tab" data-section="${x.id}" aria-selected="${x.id === this.section}">${t(x.label)}</button>`).join("")}</nav>
+        <nav class="set-tabs" role="tablist">${SECTIONS.map((x) => `<button type="button" role="tab" data-section="${x.id}" aria-selected="${x.id === this.section}"${x.id === "updates" && updates.get().info ? ' class="has-update"' : ""}>${t(x.label)}</button>`).join("")}</nav>
         ${body}
       </form>`;
     this.bind(this.dialog.querySelector("form")!);
@@ -294,6 +329,11 @@ export class SettingsPanel {
       el.reportValidity();
     });
     f.querySelector('[data-act="updates"]')?.addEventListener("click", () => window.dispatchEvent(new Event("morph:check-updates")));
+    f.querySelector('[data-act="install"]')?.addEventListener("click", () => window.dispatchEvent(new Event("morph:install-update")));
+    f.querySelector('[data-act="release-page"]')?.addEventListener("click", () => {
+      const page = updates.get().info?.page;
+      if (page) void tools.openExternal(page).catch(() => {});
+    });
     f.querySelector('[data-act="diagnostics"]')?.addEventListener("click", () => window.dispatchEvent(new Event("morph:diagnostics")));
     on<HTMLInputElement>("scrollback", "change", (el) => this.store.update({ scrollback: Number(el.value) }));
     on<HTMLSelectElement>("bell", "change", (el) => this.store.update({ bell: el.value as BellStyle }));

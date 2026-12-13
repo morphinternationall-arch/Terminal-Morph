@@ -118,6 +118,7 @@ pub fn run() {
             system::on_battery,
             system::diagnostics,
             system::fetch_update_manifest,
+            system::download_update,
             system::open_external,
             set_blur,
         ])

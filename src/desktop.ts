@@ -1,6 +1,26 @@
 /** Pulido de escritorio: actualizaciones, perfil de rendimiento y diagnóstico. */
 
-export interface UpdateInfo { version: string; notes: string; url: string }
+export interface UpdateInfo {
+  version: string;
+  notes: string;
+  /** Descarga del instalador para este sistema (o la página del release si no hay). */
+  url: string;
+  /** Página del release (para leer las notas completas). */
+  page?: string;
+  /** Nombre del instalador, si `url` apunta a uno. */
+  asset?: string;
+}
+
+/** Último release publicado del repo (los instaladores los sube CI al crear la etiqueta). */
+export const GITHUB_RELEASES = "https://api.github.com/repos/morphinternationall-arch/Terminal-Morph/releases/latest";
+
+/** Instalador del release que le toca a cada sistema. */
+function pickAsset(names: string[], platform: "macos" | "windows" | "linux"): string | undefined {
+  const by = (re: RegExp) => names.find((n) => re.test(n));
+  if (platform === "macos") return by(/universal\.dmg$/i) ?? by(/\.dmg$/i);
+  if (platform === "windows") return by(/-setup\.exe$/i) ?? by(/\.exe$/i) ?? by(/\.msi$/i);
+  return by(/\.AppImage$/i) ?? by(/\.deb$/i);
+}
 
 /** Compara versiones x.y.z (ignora una "v" inicial y sufijos -beta). */
 export function compareVersions(a: string, b: string): number {
@@ -21,6 +41,20 @@ export function compareVersions(a: string, b: string): number {
 export function parseManifest(text: string, platform: "macos" | "windows" | "linux"): UpdateInfo | null {
   try {
     const m = JSON.parse(text);
+    // Respuesta de la API de Releases de GitHub.
+    if (m && typeof m.tag_name === "string") {
+      if (m.draft || m.prerelease) return null;
+      const assets: { name: string; url: string }[] = Array.isArray(m.assets)
+        ? m.assets.filter((a: unknown): a is { name: string; browser_download_url: string } => !!a && typeof (a as { name?: unknown }).name === "string" && typeof (a as { browser_download_url?: unknown }).browser_download_url === "string")
+            .map((a: { name: string; browser_download_url: string }) => ({ name: a.name, url: a.browser_download_url }))
+        : [];
+      const page = typeof m.html_url === "string" && m.html_url.startsWith("https://") ? m.html_url : undefined;
+      const name = pickAsset(assets.map((a) => a.name), platform);
+      const asset = assets.find((a) => a.name === name && a.url.startsWith("https://"));
+      const url = asset?.url ?? page;
+      if (!url) return null;
+      return { version: m.tag_name.replace(/^v/i, ""), notes: typeof m.body === "string" ? m.body.slice(0, 2000) : "", url, page, asset: asset?.name };
+    }
     if (!m || typeof m.version !== "string") return null;
     const url = m.platforms?.[platform]?.url ?? m.url;
     if (typeof url !== "string" || !url.startsWith("https://")) return null;

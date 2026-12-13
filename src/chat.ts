@@ -122,6 +122,8 @@ export class ChatLog {
   private outStart: IMarker | undefined;
   private running = false;
   private seenPrompt = false;
+  /** Desde el último prompt ya corrió un comando (marca C): su salida ya tiene burbuja. */
+  private ranSincePrompt = false;
   /** Burbuja con la salida en vivo mientras corre el comando (con el campo de texto). */
   private liveRow: HTMLElement | null = null;
 
@@ -165,7 +167,7 @@ export class ChatLog {
       if (!this.seenPrompt && cursorLine > 0) {
         const { html } = bufferHtml(buf, 0, cursorLine);
         if (html) this.add("out", html);
-      } else if (orphans && !wasRunning && cursorLine > 0) {
+      } else if (orphans && !wasRunning && !this.ranSincePrompt && cursorLine > 0) {
         // Un comando que el shell no llegó a correr (p. ej. error de sintaxis): su mensaje no se pierde.
         const { html, lines } = bufferHtml(buf, 0, cursorLine);
         if (html && lines >= 2) this.add("out", html, "", true);
@@ -173,6 +175,7 @@ export class ChatLog {
       this.term.clear();
     }
     this.seenPrompt = true;
+    this.ranSincePrompt = false;
   }
 
   /** Texto del comando que se va a ejecutar (OSC 1717). */
@@ -185,6 +188,7 @@ export class ChatLog {
     this.outStart?.dispose();
     this.outStart = undefined;
     this.running = false;
+    this.ranSincePrompt = true;
     if (!active) return;
     this.running = true;
     this.started = performance.now();

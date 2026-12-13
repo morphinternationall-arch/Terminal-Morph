@@ -22,6 +22,18 @@ export function splitPane<P>(node: LayoutNode<P>, target: P, added: P, dir: Spli
   return { ...node, a: splitPane(node.a, target, added, dir), b: splitPane(node.b, target, added, dir) };
 }
 
+/** Máximo de paneles por pestaña. */
+export const MAX_PANES = 6;
+/** Tamaño mínimo (px) que debe quedarle a cada mitad al dividir. */
+export const MIN_PANE = { width: 240, height: 110 };
+
+/** ¿Se puede dividir? null si sí; si no, el motivo ("max" o "small"). */
+export function splitBlocked(panes: number, size: { width: number; height: number }, dir: SplitDir): "max" | "small" | null {
+  if (panes >= MAX_PANES) return "max";
+  const half = dir === "row" ? size.width / 2 : size.height / 2;
+  return half < (dir === "row" ? MIN_PANE.width : MIN_PANE.height) ? "small" : null;
+}
+
 /** Quita un panel; su hermano ocupa el espacio. Devuelve null si era el último. */
 export function removePane<P>(node: LayoutNode<P>, target: P): LayoutNode<P> | null {
   if (node.kind === "leaf") return node.pane === target ? null : node;

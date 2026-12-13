@@ -10,7 +10,12 @@ export type PermMode = "ask" | "auto";
 export const AGENT_NAMES: Record<AgentId, string> = { claude: "Claude Code", codex: "Codex", otro: "Otro comando" };
 
 export interface Worktree { path: string; branch: string; base: string; root: string }
-export interface Change { path: string; status: string; added: number; removed: number; approved: boolean }
+export interface Change { path: string; status: string; added: number; removed: number; approved: boolean; /** Ya en un commit de la rama: solo falta integrarlo. */ saved?: boolean }
+
+/** Archivos que todavía piden algo (revisar o guardar); los ya guardados en la rama no cuentan. */
+export function pendingCount(changes: readonly Change[]): number {
+  return changes.filter((c) => !c.saved).length;
+}
 
 export interface AgentSession {
   id: string;

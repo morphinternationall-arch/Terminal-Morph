@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compareVersions, parseManifest, scrubText, shouldSave } from "../src/desktop";
 import { sanitize } from "../src/settings";
+import { installerName } from "../src/updates";
 
 describe("actualizaciones", () => {
   it("compara versiones", () => {
@@ -15,6 +16,20 @@ describe("actualizaciones", () => {
     expect(parseManifest(m, "macos")?.url).toBe("https://x/all");
     expect(parseManifest(JSON.stringify({ version: "1", url: "http://inseguro" }), "macos")).toBeNull();
     expect(parseManifest("no json", "macos")).toBeNull();
+  });
+  it("lee el último release de GitHub y elige el instalador de cada sistema", () => {
+    const dl = "https://github.com/morphinternationall-arch/Terminal-Morph/releases/download/v0.4.0/";
+    const rel = JSON.stringify({
+      tag_name: "v0.4.0", body: "Notas", html_url: "https://github.com/morphinternationall-arch/Terminal-Morph/releases/tag/v0.4.0",
+      assets: [{ name: "Terminal.Morph_0.4.0_universal.dmg", browser_download_url: dl + "Terminal.Morph_0.4.0_universal.dmg" }, { name: "Terminal.Morph_0.4.0_x64-setup.exe", browser_download_url: dl + "Terminal.Morph_0.4.0_x64-setup.exe" }],
+    });
+    expect(parseManifest(rel, "macos")).toMatchObject({ version: "0.4.0", notes: "Notas", asset: "Terminal.Morph_0.4.0_universal.dmg" });
+    expect(parseManifest(rel, "windows")?.url).toBe(dl + "Terminal.Morph_0.4.0_x64-setup.exe");
+    // Sin instalador para el sistema: la página del release.
+    expect(parseManifest(rel, "linux")).toMatchObject({ url: expect.stringContaining("/releases/tag/v0.4.0"), asset: undefined });
+    expect(parseManifest(JSON.stringify({ tag_name: "v1.0.0", prerelease: true, assets: [] }), "macos")).toBeNull();
+    expect(installerName(dl + "Terminal.Morph_0.4.0_universal.dmg")).toBe("Terminal.Morph_0.4.0_universal.dmg");
+    expect(installerName("https://example.com/x.dmg")).toBeNull();
   });
   it("solo guarda canales https", () => {
     expect(sanitize({ updateUrl: "https://a.b/latest.json" }).updateUrl).toBe("https://a.b/latest.json");

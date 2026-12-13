@@ -1,9 +1,9 @@
 import { backend, isTauri } from "./backend";
-import { leaf, leaves, neighbor, removePane, splitPane, type Direction, type LayoutNode, type SplitDir } from "./layout";
+import { leaf, leaves, MAX_PANES, neighbor, removePane, splitBlocked, splitPane, type Direction, type LayoutNode, type SplitDir } from "./layout";
 import { Pane } from "./pane";
 import { DEFAULT_SETTINGS, FONT_SIZE, SettingsStore } from "./settings";
 import { SettingsPanel } from "./settings-panel";
-import { agentCommand, ai, newId, store as aiStore, type AgentSession } from "./agents";
+import { agentCommand, ai, newId, pendingCount, store as aiStore, type AgentSession } from "./agents";
 import { AiPanel, type NewSessionDraft } from "./ai-panel";
 import { detectStatus, expandContext, isInside, sessionPorts, type ContextToken, type SessionStatus } from "./session-state";
 import { Editor } from "./editor";
@@ -13,7 +13,8 @@ import { Palette, fillSnippet, snippetParams, type PaletteItem } from "./palette
 import { HistoryStore, formatDuration, recordMarkdown } from "./history";
 import { snippetStore, type Snippet } from "./snippets";
 import { THEMES } from "./themes";
-import { compareVersions, parseManifest, recentErrors, scrubText, shouldSave, type UpdateInfo } from "./desktop";
+import { compareVersions, GITHUB_RELEASES, parseManifest, recentErrors, scrubText, shouldSave } from "./desktop";
+import { installerName, updates } from "./updates";
 import { deserialize, namedWorkspaces, serialize, workspaceStore, type NamedWorkspace, type SavedTab } from "./workspace";
 import { ArchiveStore } from "./archive";
 import { setLang, t } from "./i18n";
@@ -141,6 +142,14 @@ export class App {
     window.setInterval(() => void this.checkUpdates(), 24 * 3600 * 1000);
     window.addEventListener("morph:diagnostics", () => void this.exportDiagnostics());
     window.addEventListener("morph:check-updates", () => void this.checkUpdates(true));
+    window.addEventListener("morph:install-update", () => void this.installUpdate());
+    // Punto en el engranaje y aviso en la barra inferior cuando hay versión nueva.
+    updates.subscribe((u) => {
+      const gear = document.getElementById("open-settings");
+      gear?.classList.toggle("has-update", !!u.info);
+      if (gear) gear.title = u.info ? t("Ajustes · versión {v} disponible", { v: u.info.version }) : t("Ajustes (⌘,)");
+      this.renderStatus();
+    });
     this.applyLook(store.get());
     setLang(store.get().language);
     this.applyStaticTexts();
@@ -183,7 +192,7 @@ export class App {
       } else last = { id: tab.id, at: now };
     });
     this.tabbar.addEventListener("pointerdown", (e) => this.dragTab(e));
-    document.getElementById("open-settings")!.addEventListener("click", () => this.settingsPanel.open());
+    document.getElementById("open-settings")!.addEventListener("click", () => this.settingsPanel.open(updates.get().info ? "updates" : undefined));
     window.addEventListener("keydown", (e) => this.onKey(e), { capture: true });
     backend.onExit((id) => {
       const pane = this.allPanes().find((p) => p.ptyId === id);
@@ -599,7 +608,7 @@ export class App {
     void (async () => {
       for (const s of list) {
         const c = await ai.changes(s.cwd, s.worktree?.base).catch(() => null);
-        if (c) this.changeCounts.set(s.id, c.length);
+        if (c) this.changeCounts.set(s.id, pendingCount(c));
       }
     })()
       .then(() => {
@@ -612,6 +621,12 @@ export class App {
   split(dir: SplitDir): void {
     const tab = this.tab;
     if (!tab) return;
+    const r = tab.focused.el.getBoundingClientRect();
+    const blocked = splitBlocked(leaves(tab.root).length, { width: r.width, height: r.height }, dir);
+    if (blocked) {
+      this.flashStatus(blocked === "max" ? t("Máximo {n} paneles por pestaña", { n: MAX_PANES }) : t("No cabe otro panel aquí: agranda la ventana o abre otra pestaña"));
+      return;
+    }
     const pane = this.createPane();
     const cwd = tab.focused.cwd ?? undefined; // el panel nuevo abre en la misma carpeta
     tab.root = splitPane(tab.root, tab.focused, pane, dir);
@@ -1002,13 +1017,13 @@ export class App {
       f.textContent = this.flashText;
       extra.push(f);
     }
-    if (this.update) {
+    const upd = updates.get().info;
+    if (upd) {
       const u = document.createElement("button");
       u.className = "status-update";
-      u.textContent = t("↑ Versión {v} disponible", { v: this.update.version });
-      u.title = this.update.notes || this.update.url;
-      const url = this.update.url;
-      u.addEventListener("click", () => void tools.openExternal(url));
+      u.textContent = t("↑ Versión {v} disponible", { v: upd.version });
+      u.title = t("Abre Ajustes › Actualizaciones");
+      u.addEventListener("click", () => this.settingsPanel.open("updates"));
       extra.push(u);
     }
     if (this.eco) {
@@ -1551,24 +1566,40 @@ export class App {
     }, 4000);
   }
 
-  private update: UpdateInfo | null = null;
-
-  /** Busca una versión nueva en el canal configurado (al abrir y cada 24 h). */
+  /** Busca una versión nueva (al abrir, cada 24 h y desde Ajustes): en los Releases de GitHub o en el canal propio. */
   async checkUpdates(manual = false): Promise<void> {
-    const url = this.store.get().updateUrl;
-    if (!url) {
-      if (manual) this.flashStatus(t("Configura el canal de actualizaciones en Ajustes › Terminal"));
-      return;
-    }
+    if (updates.get().checking) return;
+    const url = this.store.get().updateUrl || GITHUB_RELEASES;
+    updates.set({ checking: true, error: "" });
     try {
       const { getVersion } = await import("@tauri-apps/api/app");
       const current = isTauri() ? await getVersion() : "0.0.0";
       const info = parseManifest(await tools.fetchUpdateManifest(url), isMac ? "macos" : /Windows/.test(navigator.userAgent) ? "windows" : "linux");
-      this.update = info && compareVersions(info.version, current) > 0 ? info : null;
-      if (manual) this.flashStatus(this.update ? t("Hay una versión nueva: {v}", { v: this.update.version }) : t("Ya tienes la última versión ({v})", { v: current }));
-      this.renderStatus();
+      const fresh = info && compareVersions(info.version, current) > 0 ? info : null;
+      const prev = updates.get().info;
+      updates.set({ current, info: fresh, checkedAt: Date.now(), checking: false, ...(prev?.version !== fresh?.version ? { downloaded: "" } : {}) });
+      if (manual) this.flashStatus(fresh ? t("Hay una versión nueva: {v}", { v: fresh.version }) : t("Ya tienes la última versión ({v})", { v: current }));
     } catch (e) {
+      updates.set({ checking: false, error: String(e) });
       if (manual) this.flashStatus(t("No se pudo revisar: {e}", { e: String(e) }));
+    }
+  }
+
+  /** Baja el instalador de la versión nueva a Descargas y lo abre. */
+  async installUpdate(): Promise<void> {
+    const u = updates.get();
+    if (!u.info || u.downloading) return;
+    if (!installerName(u.info.url)) {
+      // Sin instalador para este sistema: se abre la página del release.
+      void tools.openExternal(u.info.page ?? u.info.url).catch(() => {});
+      return;
+    }
+    updates.set({ downloading: true, error: "" });
+    try {
+      const path = await tools.downloadUpdate(u.info.url);
+      updates.set({ downloading: false, downloaded: path });
+    } catch (e) {
+      updates.set({ downloading: false, error: String(e) });
     }
   }
 

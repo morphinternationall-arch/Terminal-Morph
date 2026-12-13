@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { leaf, leaves, neighbor, removePane, splitPane, type LayoutNode } from "../src/layout";
+import { leaf, leaves, MAX_PANES, neighbor, removePane, splitBlocked, splitPane, type LayoutNode } from "../src/layout";
 
 describe("árbol de paneles", () => {
   it("divide un panel y conserva el orden", () => {
@@ -29,5 +29,15 @@ describe("árbol de paneles", () => {
     expect(neighbor(left, [tr, br], "left")).toBeNull();
     expect(neighbor(tr.rect, [br], "down")).toBe("br");
     expect(neighbor(br.rect, [tr], "up")).toBe("tr");
+  });
+});
+
+describe("límite de divisiones", () => {
+  it("no deja pasar del máximo ni hacer paneles diminutos", () => {
+    expect(splitBlocked(1, { width: 1200, height: 800 }, "row")).toBeNull();
+    expect(splitBlocked(MAX_PANES, { width: 1200, height: 800 }, "row")).toBe("max");
+    expect(splitBlocked(2, { width: 400, height: 800 }, "row")).toBe("small");
+    expect(splitBlocked(2, { width: 400, height: 800 }, "column")).toBeNull();
+    expect(splitBlocked(2, { width: 900, height: 200 }, "column")).toBe("small");
   });
 });

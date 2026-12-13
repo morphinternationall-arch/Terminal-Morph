@@ -173,6 +173,50 @@ pub fn fetch_update_manifest(url: String) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
+/// Releases de este proyecto: de aquí, y solo de aquí, se bajan instaladores.
+const RELEASE_DOWNLOADS: &str = "https://github.com/morphinternationall-arch/Terminal-Morph/releases/download/";
+
+/// Nombre del instalador si la dirección es una descarga de un release del proyecto.
+fn installer_name(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix(RELEASE_DOWNLOADS)?;
+    let (tag, name) = rest.split_once('/')?;
+    let ok = |s: &str| !s.is_empty() && !s.starts_with('.') && s.chars().all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c));
+    let ext = name.rsplit('.').next()?.to_ascii_lowercase();
+    (ok(tag) && ok(name) && ["dmg", "exe", "msi", "appimage", "deb"].contains(&ext.as_str())).then_some(name)
+}
+
+/// Baja el instalador de una versión nueva a Descargas y lo abre (en Mac monta
+/// el .dmg; en Windows arranca el asistente). Devuelve dónde quedó.
+#[tauri::command(async)]
+pub fn download_update(url: String) -> Result<String, String> {
+    let name = installer_name(&url).ok_or("solo se descargan instaladores de los Releases de Terminal Morph")?;
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).ok_or("no se encontró la carpeta de inicio")?;
+    let dir = std::path::Path::new(&home).join("Downloads");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("no se pudo crear {}: {e}", dir.display()))?;
+    let dest = dir.join(name);
+    let part = dir.join(format!("{name}.part"));
+    let o = crate::proc::quiet("curl")
+        .args(["-fL", "--retry", "2", "--max-time", "900", "-o"])
+        .arg(&part)
+        .arg(&url)
+        .output()
+        .map_err(|e| format!("curl: {e}"))?;
+    if !o.status.success() {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("no se pudo descargar: {}", String::from_utf8_lossy(&o.stderr).trim()));
+    }
+    std::fs::rename(&part, &dest).map_err(|e| format!("no se pudo guardar {}: {e}", dest.display()))?;
+    let r = if cfg!(target_os = "macos") {
+        crate::proc::quiet("open").arg(&dest).spawn()
+    } else if cfg!(windows) {
+        crate::proc::quiet("explorer").arg(&dest).spawn()
+    } else {
+        crate::proc::quiet("xdg-open").arg(&dest).spawn()
+    };
+    r.map_err(|e| format!("se descargó en {}, pero no se pudo abrir: {e}", dest.display()))?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
 /// Abre una página https en el navegador (p. ej. la descarga de una versión nueva).
 #[tauri::command(async)]
 pub fn open_external(url: String) -> Result<(), String> {
@@ -192,6 +236,16 @@ pub fn open_external(url: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solo_instaladores_del_proyecto() {
+        let base = RELEASE_DOWNLOADS;
+        assert_eq!(installer_name(&format!("{base}v0.4.0/Terminal.Morph_0.4.0_universal.dmg")), Some("Terminal.Morph_0.4.0_universal.dmg"));
+        assert_eq!(installer_name(&format!("{base}v0.4.0/Terminal.Morph_0.4.0_x64-setup.exe")), Some("Terminal.Morph_0.4.0_x64-setup.exe"));
+        assert_eq!(installer_name(&format!("{base}v0.4.0/../../x.dmg")), None);
+        assert_eq!(installer_name(&format!("{base}v0.4.0/notas.txt")), None);
+        assert_eq!(installer_name("https://github.com/otro/repo/releases/download/v1/x.dmg"), None);
+    }
 
     #[test]
     fn nombres_de_shells() {
