@@ -161,7 +161,11 @@ pub fn build_command(shell: &str, style: &InputStyle, data_dir: Option<PathBuf>)
         }
         // Shell de login (-l): las apps abiertas desde Finder no heredan el
         // PATH de la terminal, así que el shell lo carga de tus archivos.
-        _ => cmd.arg("-l"),
+        // En Windows (WSL, cmd, nu) no: `wsl.exe -l` lista las distros y sale.
+        _ if cfg!(windows) => {}
+        _ => {
+            cmd.arg("-l");
+        }
     }
     cmd
 }

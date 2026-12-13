@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./backend";
 import { t } from "./i18n";
-import { shellQuote } from "./tools";
+import { userQuote } from "./tools";
 
 export type AgentId = "claude" | "codex" | "otro";
 export type PermMode = "ask" | "auto";
@@ -34,8 +34,7 @@ export interface SavedPrompt {
   project?: string;
 }
 
-const isWindows = typeof navigator !== "undefined" && /Win/.test(navigator.platform);
-const quote = (s: string) => (isWindows ? `'${s.replace(/'/g, "''")}'` : shellQuote(s));
+const quote = userQuote;
 
 /**
  * Comando para arrancar (o retomar) el agente. «Preguntar» deja que el agente

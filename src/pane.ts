@@ -231,7 +231,7 @@ export class Pane {
   }
 
   /** Abre la terminal y arranca el shell. El panel ya debe estar en la página. */
-  async start(cwd?: string, initialInput?: string, history?: string): Promise<void> {
+  async start(cwd?: string, initialInput?: string, history?: string, adopt?: number): Promise<void> {
     if (this.opened) return;
     this.opened = true;
     if (initialInput) this.chatAllowed = false; // sesión de IA u otro programa que arranca solo
@@ -239,6 +239,14 @@ export class Pane {
     if (this.gpuWanted) this.resumeGpu();
     this.resizeObs.observe(this.host);
     this.fit();
+    if (adopt !== undefined) {
+      // Pestaña traída de otra ventana: su texto y el mismo shell, que sigue corriendo.
+      if (history) this.term.write(history.replace(/[\x00-\x09\x0b-\x1f\x7f\x9b]/g, "").replace(/\n/g, "\r\n"));
+      this.cwd = cwd ?? null;
+      this.ptyId = adopt;
+      await backend.attach(adopt, this.term.cols, this.term.rows, (d) => this.onOutput(d)).catch(() => {});
+      return;
+    }
     if (history) {
       // Lo que había en la pestaña archivada, atenuado, antes del shell nuevo.
       this.term.write(`\x1b[2m${history.replace(/[\x00-\x09\x0b-\x1f\x7f\x9b]/g, "").replace(/\n/g, "\r\n")}\x1b[0m\r\n\x1b[2m── ${t("reabierta")} ──\x1b[0m\r\n`);
@@ -528,6 +536,11 @@ export class Pane {
       this.fitQueued = false;
       this.fit();
     });
+  }
+
+  /** Suelta el shell sin cerrarlo (se va a otra ventana). */
+  detach(): void {
+    this.ptyId = null;
   }
 
   /** Cierra el shell (si sigue vivo) y libera la terminal. */

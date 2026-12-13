@@ -162,6 +162,7 @@ export class Composer {
         return;
       }
       const seq = controlSequence(e.key);
+      if (seq === "\x1a" && !running) return; // Ctrl+Z sin nada corriendo: deshacer en el campo (Windows)
       if (seq) {
         e.preventDefault();
         if (running) this.host.write(seq);

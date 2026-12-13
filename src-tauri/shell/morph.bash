@@ -20,8 +20,13 @@ __morph_status() {
   return $ec
 }
 # Último en PROMPT_COMMAND: carpeta, inicio del prompt y color de lo que escribes.
+command -v cygpath >/dev/null 2>&1 && __morph_cygpath=1
 __morph_prompt() {
-  printf '%s\e]7;file://%s%s\a\e]133;A\a' "$__morph_off" "${HOSTNAME}" "${PWD}"
+  # Git Bash: /c/Users/x → C:/Users/x, para que Windows entienda la ruta.
+  local d="$PWD"
+  [ -n "$__morph_cygpath" ] && d=$(cygpath -m "$PWD")
+  case "$d" in /*) ;; *) d="/$d" ;; esac
+  printf '%s\e]7;file://%s%s\a\e]133;A\a' "$__morph_off" "${HOSTNAME}" "$d"
   if [ -n "$__morph_on" ]; then
     case "$PS1" in
       *"$__morph_on\\]") ;;

@@ -18,6 +18,9 @@ body.mac #titlebar { padding-left: 84px; }
 #tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .tab { height: 28px; max-width: 220px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--muted); white-space: nowrap; }
 .tab:hover { color: var(--fg); }
+body.dragging-tab, body.dragging-tab * { cursor: grabbing !important; user-select: none; }
+.tab.dragging { background: var(--bg); border-color: var(--accent); color: var(--fg); }
+.tab.tearing { opacity: .55; border-style: dashed; }
 .tab.active { background: var(--bg); border-color: var(--line); color: var(--fg); }
 .tab-label { overflow: hidden; text-overflow: ellipsis; }
 .tab-archive { display: none; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 4px; color: var(--muted); flex-shrink: 0; }
@@ -41,7 +44,10 @@ body.sidebar-hidden #sidebar { display: none; }
 .sb-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: 9px; background: var(--bg); border: 1px solid var(--line); flex-shrink: 0; }
 .sb-switch-btn { height: 28px; border: none; border-radius: 6px; background: transparent; color: var(--muted); }
 .sb-switch-btn[aria-pressed="true"] { background: var(--sel); color: var(--fg); }
-.sb-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding-bottom: 16px; scrollbar-width: thin; }
+.sb-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-bottom: 16px; scrollbar-width: thin; }
+/* Cada sección en su cuadro, con borde del color de acento y unos 5 renglones; lo demás con scroll. */
+.sb-section { --sb-rows: 5; flex-shrink: 0; padding: 8px 4px 4px; border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--accent) 4%, transparent); }
+.sb-body { max-height: calc(var(--sb-rows) * 30px + 6px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--accent) 45%, transparent) transparent; }
 .sb-section h3 { margin: 0 6px 6px; font-size: 10.5px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sb-list { display: flex; flex-direction: column; gap: 1px; }
 .sb-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; border: none; border-radius: 6px; background: transparent; text-align: left; }

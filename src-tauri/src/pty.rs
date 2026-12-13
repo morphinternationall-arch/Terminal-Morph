@@ -22,6 +22,10 @@ struct Session {
     writer: Box<dyn Write + Send>,
     child: Box<dyn Child + Send + Sync>,
     pid: Option<u32>,
+    /** Adónde va la salida: cambia al mover la pestaña a otra ventana. */
+    sink: Arc<Mutex<Channel<InvokeResponseBody>>>,
+    /** Ventana dueña: al cerrarla se cierran sus shells. */
+    owner: String,
 }
 
 #[derive(Default)]
@@ -55,6 +59,7 @@ fn home_dir() -> Option<PathBuf> {
 #[tauri::command(async)]
 pub fn pty_spawn(
     app: AppHandle,
+    window: tauri::Window,
     state: State<'_, PtyState>,
     on_data: Channel<InvokeResponseBody>,
     cols: u16,
@@ -98,7 +103,28 @@ pub fn pty_spawn(
 
     let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     let pid = child.process_id();
-    state.sessions.lock().unwrap().insert(id, Session { master: pair.master, writer, child, pid });
+    let sink = Arc::new(Mutex::new(on_data));
+    let owner = window.label().to_string();
+    state.sessions.lock().unwrap().insert(id, Session { master: pair.master, writer, child, pid, sink: sink.clone(), owner });
+
+    // Windows (ConPTY): la salida no termina mientras la pseudoconsola siga
+    // abierta, así que un `exit` dejaba la pestaña colgada. Se vigila al
+    // proceso y, al terminar, se cierra la sesión (eso da fin de datos al lector).
+    #[cfg(windows)]
+    {
+        let sessions = state.sessions.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(300));
+            let mut map = sessions.lock().unwrap();
+            let Some(s) = map.get_mut(&id) else { break };
+            if matches!(s.child.try_wait(), Ok(Some(_))) {
+                let s = map.remove(&id);
+                drop(map);
+                drop(s); // fuera del candado: cerrar la pseudoconsola puede tardar
+                break;
+            }
+        });
+    }
 
     // Un hilo lee del PTY y otro agrupa lo leído: con salidas enormes
     // (un `cat` de un log) se manda un bloque cada ~8 ms en vez de miles de
@@ -153,7 +179,8 @@ pub fn pty_spawn(
                         }
                     }
                 }
-                if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() || closed {
+                let sent = sink.lock().unwrap().send(InvokeResponseBody::Raw(chunk));
+                if sent.is_err() || closed {
                     break 'outer;
                 }
             }
@@ -169,6 +196,33 @@ pub fn pty_spawn(
         .map_err(|e| e.to_string())?;
 
     Ok(id)
+}
+
+/// Conecta un shell que ya corre a otra ventana (al arrastrar una pestaña fuera).
+#[tauri::command]
+pub fn pty_attach(
+    window: tauri::Window,
+    state: State<'_, PtyState>,
+    on_data: Channel<InvokeResponseBody>,
+    id: u32,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    let mut sessions = state.sessions.lock().unwrap();
+    let s = sessions.get_mut(&id).ok_or("sesión inexistente")?;
+    *s.sink.lock().unwrap() = on_data;
+    s.owner = window.label().to_string();
+    let _ = s.master.resize(PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 });
+    Ok(())
+}
+
+/// Al cerrar una ventana: cierra los shells que eran suyos.
+pub fn close_owned(state: &PtyState, owner: &str) {
+    let mut map = state.sessions.lock().unwrap();
+    let ids: Vec<u32> = map.iter().filter(|(_, s)| s.owner == owner).map(|(id, _)| *id).collect();
+    let owned: Vec<Session> = ids.iter().filter_map(|id| map.remove(id)).collect();
+    drop(map);
+    owned.into_iter().for_each(close_session);
 }
 
 /// PID del shell de cada panel (para saber qué procesos y puertos son suyos).

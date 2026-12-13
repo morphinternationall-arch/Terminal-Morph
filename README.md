@@ -11,6 +11,7 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 - Lo que escribes se ve **subrayado y en otro color** (elige cuál) que la salida de los comandos (zsh, bash y PowerShell), sin tocar tus archivos de configuración.
 - **Vista de chat** (Ajustes › Escritura y chat): tus comandos salen a la derecha y las respuestas a la izquierda, en burbujas con colores, código de salida y duración. Abajo queda la zona para escribir. Funciona con zsh y bash; vim, htop y las sesiones de IA se ven a pantalla completa como siempre. Clic en un comando lo vuelve a escribir.
 - **Pestañas que se recuerdan**: al reabrir la app vuelven tus pestañas, divisiones, carpetas y nombres. Las que cierras una por una no vuelven.
+- **Arrastrar pestañas** con el ratón para cambiarlas de orden. Si sueltas una fuera de la ventana (o bien abajo de la barra), se abre en una **ventana nueva** con el mismo shell corriendo.
 - **Renombrar pestañas** con doble clic (Enter guarda, Esc cancela; vacío vuelve al título del shell).
 - **Ocultar pestañas** (icono "—" al pasar el ratón o ⌘⇧H): la pestaña sale de la barra pero **sigue corriendo** (útil para `caffeinate`, servidores, descargas). Aparece en "Ocultas" del panel lateral con un punto verde si está imprimiendo algo; clic para volver a mostrarla.
 - **Archivar pestañas** (icono al pasar el ratón o ⌘⇧A): se guardan con su nombre, divisiones, carpetas y lo último que mostraba cada panel. Aparecen en "Archivadas" del panel lateral; al reabrir, el texto anterior se ve atenuado arriba del shell nuevo.
@@ -20,6 +21,7 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
   - **Archivos** de la carpeta donde estás: clic en carpeta la abre, doble clic hace `cd`, clic en archivo lo abre en el editor (⌥ clic pega su ruta).
   - **Git**: rama, commits por subir o bajar, archivos cambiados y el **historial con gráfica** de ramas y merges.
   - **SSH**: tus hosts de `~/.ssh/config`, un clic abre la conexión en otra pestaña. Con la llave 🔑 guardas la contraseña en el Llavero de macOS (o el Administrador de credenciales en Windows) y se escribe sola cuando ssh la pide; la contraseña nunca pasa por la interfaz al conectar.
+  - Cada sección (archivos, puertos, Git, Docker…) va en su propio cuadro con borde del color de acento y muestra unos 5 renglones; lo demás se ve con scroll dentro del cuadro.
   - El borde derecho del panel se arrastra para cambiar su ancho.
 - Editor de archivos con colores de sintaxis para decenas de lenguajes, varios archivos abiertos, buscar (⌘F) y deshacer. ⌘S guarda, ⌘W cierra el archivo, Esc vuelve a la terminal.
 - CPU, GPU (macOS), RAM y red (bajada/subida) en vivo en la barra inferior; eliges cuáles en Ajustes › Terminal.
