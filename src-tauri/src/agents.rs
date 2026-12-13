@@ -269,7 +269,10 @@ pub fn worktree_merge(root: String, branch: String, base: String) -> Result<(), 
     }
     let dirty = git_ok(&root, &["status", "--porcelain", "--untracked-files=no"])?;
     if !dirty.trim().is_empty() {
-        return Err("el repo original tiene cambios sin guardar; haz commit o stash antes de integrar".into());
+        let files: Vec<&str> = dirty.lines().filter_map(|l| l.get(3..)).take(5).collect();
+        let more = dirty.lines().count().saturating_sub(files.len());
+        let extra = if more > 0 { format!(" y {more} más") } else { String::new() };
+        return Err(format!("el repo original ({root}) tiene cambios sin guardar en {}{extra}; haz commit o stash antes de integrar", files.join(", ")));
     }
     let msg = format!("Integra {branch}");
     match git_ok(&root, &["merge", "--no-ff", "-m", &msg, &branch]) {
