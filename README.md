@@ -2,6 +2,8 @@
 
 Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuentes a tu gusto. Hecha con [Tauri 2](https://tauri.app) (Rust) y [xterm.js](https://xtermjs.org), así que abre rápido y usa poca memoria.
 
+![Terminal Morph con dos paneles: historial de Git a la izquierda y calendario a la derecha](docs/capturas/principal.png)
+
 ## Qué tiene hoy
 
 - Shell real por panel (zsh o tu `$SHELL`, como shell de login para que cargue tu PATH).
@@ -52,6 +54,12 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 - **Exportar diagnóstico** (paleta › "Exportar diagnóstico"): versión, sistema, shells, herramientas encontradas y errores recientes en Markdown, sin rutas personales ni tokens. Se copia al portapapeles y se puede guardar.
 - **Canal de actualizaciones** (Ajustes › Terminal): una URL https a un JSON `{"version":"0.3.1","url":"https://…","notes":"…"}` (opcional `platforms: {"macos": {"url": …}, "windows": {…}}`). La app lo revisa al abrir y cada 24 h y muestra un aviso en la barra de estado si hay versión nueva.
 - **Idiomas**: español e inglés (Ajustes › Idioma). Para agregar otro, se traduce `src/i18n.ts`; un test avisa si falta alguna cadena.
+
+## Capturas
+
+| Paleta de comandos (⌘K) | Ajustes y temas (⌘,) | Espacio de IA (⌘I) |
+|---|---|---|
+| ![Paleta de comandos](docs/capturas/paleta.png) | ![Ajustes con los 10 temas](docs/capturas/ajustes.png) | ![Panel lateral en modo IA](docs/capturas/ia.png) |
 
 ## Atajos
 
