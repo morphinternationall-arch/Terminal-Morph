@@ -15,8 +15,10 @@ fn git_ok(dir: &str, args: &[&str]) -> Result<String, String> {
     if o.status.success() {
         Ok(String::from_utf8_lossy(&o.stdout).into_owned())
     } else {
+        // Algunos errores (p. ej. «nothing to commit») salen por stdout.
         let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-        Err(if err.is_empty() { format!("git {} falló", args.join(" ")) } else { err })
+        let out = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        Err(if !err.is_empty() { err } else if !out.is_empty() { out } else { format!("git {} falló", args.join(" ")) })
     }
 }
 
@@ -136,6 +138,8 @@ pub struct Change {
     removed: u32,
     /// Ya aprobado (en el índice de git).
     approved: bool,
+    /// Ya guardado en un commit de la rama (p. ej. el agente hizo commit): solo falta integrarlo.
+    saved: bool,
 }
 
 /// Punto de comparación: el commit donde nació la copia, o HEAD si no hay base.
@@ -184,14 +188,18 @@ pub fn session_changes(dir: String, base: Option<String>) -> Result<Vec<Change>,
     let nums = parse_numstat(&git_ok(&dir, &["diff", "--numstat", "-M", &from])?);
     let staged_out = git_ok(&dir, &["diff", "--cached", "--name-only", &from])?;
     let unstaged_out = git_ok(&dir, &["diff", "--name-only"])?;
+    // Lo que cambió desde el último commit; lo demás ya está guardado en la rama.
+    let since_head_out = git_ok(&dir, &["diff", "HEAD", "--name-only", "--no-renames"])?;
     let unstaged: Vec<&str> = unstaged_out.lines().collect();
     let staged: Vec<&str> = staged_out.lines().collect();
+    let since_head: Vec<&str> = since_head_out.lines().collect();
     let mut out: Vec<Change> = parse_name_status(&names)
         .into_iter()
         .map(|(status, path)| {
             let (added, removed) = nums.get(&path).copied().unwrap_or((0, 0));
-            let approved = staged.contains(&path.as_str()) && !unstaged.contains(&path.as_str());
-            Change { path, status, added, removed, approved }
+            let saved = !since_head.contains(&path.as_str());
+            let approved = saved || (staged.contains(&path.as_str()) && !unstaged.contains(&path.as_str()));
+            Change { path, status, added, removed, approved, saved }
         })
         .collect();
     // Archivos nuevos que git todavía no sigue.
@@ -199,7 +207,7 @@ pub fn session_changes(dir: String, base: Option<String>) -> Result<Vec<Change>,
         let added = std::fs::read(Path::new(&dir).join(path))
             .map(|b| if b.contains(&0) { 0 } else { b.iter().filter(|c| **c == b'\n').count() as u32 })
             .unwrap_or(0);
-        out.push(Change { path: path.to_string(), status: "A".into(), added, removed: 0, approved: false });
+        out.push(Change { path: path.to_string(), status: "A".into(), added, removed: 0, approved: false, saved: false });
     }
     out.truncate(500);
     Ok(out)
@@ -245,6 +253,9 @@ pub fn change_reject(dir: String, base: Option<String>, file: String) -> Result<
 #[tauri::command(async)]
 pub fn worktree_commit(dir: String, message: String) -> Result<String, String> {
     let msg = if message.trim().is_empty() { "Cambios aprobados en Terminal Morph" } else { message.trim() };
+    if git(&dir, &["diff", "--cached", "--quiet"])?.status.success() {
+        return Err("no hay nada nuevo que guardar: lo aprobado ya está en un commit de la rama".into());
+    }
     git_ok(&dir, &["commit", "-m", msg])?;
     Ok(git_ok(&dir, &["rev-parse", "--short", "HEAD"])?.trim().to_string())
 }
@@ -351,7 +362,14 @@ mod tests {
         assert_eq!(ch.len(), 2);
         assert!(ch.iter().all(|c| c.approved));
 
+        assert!(ch.iter().all(|c| !c.saved));
+
         worktree_commit(wt.path.clone(), "Aprobado".into()).unwrap();
+        // Ya guardados en la rama: siguen en la lista (falta integrar) pero no hay nada que guardar.
+        let ch = session_changes(wt.path.clone(), base.clone()).unwrap();
+        assert_eq!(ch.len(), 2);
+        assert!(ch.iter().all(|c| c.saved && c.approved));
+        assert!(worktree_commit(wt.path.clone(), "otra vez".into()).unwrap_err().contains("nada nuevo"));
         worktree_merge(wt.root.clone(), wt.branch.clone(), wt.base.clone()).unwrap();
         assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "uno\ncambio\n");
         assert_eq!(std::fs::read_to_string(repo.join("b.txt")).unwrap(), "dos\n");

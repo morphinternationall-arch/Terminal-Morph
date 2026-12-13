@@ -3,7 +3,7 @@ import { leaf, leaves, neighbor, removePane, splitPane, type Direction, type Lay
 import { Pane } from "./pane";
 import { DEFAULT_SETTINGS, FONT_SIZE, SettingsStore } from "./settings";
 import { SettingsPanel } from "./settings-panel";
-import { agentCommand, ai, newId, store as aiStore, type AgentSession } from "./agents";
+import { agentCommand, ai, newId, pendingCount, store as aiStore, type AgentSession } from "./agents";
 import { AiPanel, type NewSessionDraft } from "./ai-panel";
 import { detectStatus, expandContext, isInside, sessionPorts, type ContextToken, type SessionStatus } from "./session-state";
 import { Editor } from "./editor";
@@ -599,7 +599,7 @@ export class App {
     void (async () => {
       for (const s of list) {
         const c = await ai.changes(s.cwd, s.worktree?.base).catch(() => null);
-        if (c) this.changeCounts.set(s.id, c.length);
+        if (c) this.changeCounts.set(s.id, pendingCount(c));
       }
     })()
       .then(() => {

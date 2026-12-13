@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentCommand, parseDiff } from "../src/agents";
+import { agentCommand, parseDiff, pendingCount } from "../src/agents";
 
 describe("agentCommand", () => {
   it("Claude Code con permisos y prompt", () => {
@@ -24,5 +24,15 @@ describe("parseDiff", () => {
     expect(rows.filter((r) => r.kind === "meta")).toHaveLength(3);
     expect(rows.find((r) => r.kind === "del")).toMatchObject({ text: "dos", oldNo: 4 });
     expect(rows.find((r) => r.kind === "add")).toMatchObject({ text: "tres", newNo: 4 });
+  });
+});
+
+describe("insignia de revisión", () => {
+  it("no cuenta lo que ya está en un commit de la rama", () => {
+    expect(pendingCount([
+      { path: "a", status: "M", added: 1, removed: 0, approved: true, saved: true },
+      { path: "b", status: "M", added: 1, removed: 0, approved: true },
+      { path: "c", status: "A", added: 1, removed: 0, approved: false },
+    ])).toBe(2);
   });
 });

@@ -131,8 +131,10 @@ export class Review {
   private render(): void {
     const s = this.session;
     if (!s) return;
-    const approved = this.changes.filter((c) => c.approved).length;
-    const pending = this.changes.length - approved;
+    // Por guardar: aprobados que todavía no están en un commit de la rama.
+    const approved = this.changes.filter((c) => c.approved && !c.saved).length;
+    const pending = this.changes.filter((c) => !c.approved).length;
+    const allSaved = this.changes.length > 0 && this.changes.every((c) => c.saved);
 
     // Barra superior
     const title = h("div", { class: "rv-title" },
@@ -154,7 +156,7 @@ export class Review {
     const list = h("div", { class: "rv-list", role: "listbox", "aria-label": t("Archivos cambiados") });
     if (!this.changes.length) list.append(h("p", { class: "rv-empty" }, t("Sin cambios por revisar.")));
     for (const c of this.changes) {
-      const b = h("button", { class: "rv-file" + (c.path === this.selected ? " active" : "") + (c.approved ? " ok" : ""), role: "option", "aria-selected": String(c.path === this.selected), title: c.path },
+      const b = h("button", { class: "rv-file" + (c.path === this.selected ? " active" : "") + (c.approved ? " ok" : ""), role: "option", "aria-selected": String(c.path === this.selected), title: c.saved ? t("{path} · ya guardado en la rama", { path: c.path }) : c.path },
         h("span", { class: `rv-st st-${c.status}` }, c.approved ? "✓" : c.status),
         h("span", { class: "rv-path" }, c.path),
         h("span", { class: "rv-num" }, h("span", { class: "add" }, `+${c.added}`), " ", h("span", { class: "del" }, `−${c.removed}`)),
@@ -179,6 +181,7 @@ export class Review {
     }, "primary");
     commit.disabled = approved === 0;
     foot.append(input, commit);
+    if (allSaved && !this.msg) foot.append(h("p", { class: "rv-msg", role: "status" }, s.worktree ? t("Todo ya está guardado en {branch}. Solo falta integrarlo en {base}.", { branch: s.worktree.branch, base: s.worktree.base }) : t("Todo ya está guardado en un commit.")));
     if (s.worktree) {
       const w = s.worktree;
       const merge = this.button(t("Integrar en {base}", { base: w.base }), () => void this.run(() => ai.merge(w), t("Listo: {branch} quedó integrada en {base}.", { branch: w.branch, base: w.base })));
@@ -193,7 +196,7 @@ export class Review {
     const diff = h("div", { class: "rv-diff" });
     const sel = this.changes.find((c) => c.path === this.selected);
     if (sel) {
-      const approve = this.button(sel.approved ? t("Aprobado") : t("Aprobar"), () => this.approve(sel.path), "primary");
+      const approve = this.button(sel.saved ? t("Guardado") : sel.approved ? t("Aprobado") : t("Aprobar"), () => this.approve(sel.path), "primary");
       approve.disabled = sel.approved;
       const reject = this.button(this.confirmReject === sel.path ? t("¿Seguro? Se pierde este cambio") : t("Rechazar"), () => this.reject(sel.path), "danger");
       const edit = this.button(t("Abrir en el editor"), () => this.host.openFile(`${s.cwd.replace(/[\\/]+$/, "")}/${sel.path}`));
