@@ -151,6 +151,11 @@ export const tools = {
 };
 
 /** Convierte el contenido de un OSC 7 (file://host/ruta) en una ruta local. */
+/** ¿Es cmd.exe? (no tiene ganchos antes de cada comando). */
+export function isCmdShell(shell: string): boolean {
+  return /(^|[\\/])cmd(\.exe)?$/i.test(shell.trim());
+}
+
 export function parseOsc7(data: string): string | null {
   const m = /^file:\/\/[^/]*(\/.*)$/.exec(data);
   if (!m) return null;

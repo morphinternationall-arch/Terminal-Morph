@@ -12,9 +12,11 @@ const ZSH_FILES: [(&str, &str); 4] = [
     (".zshrc", include_str!("../shell/zsh/.zshrc")),
     (".zlogin", include_str!("../shell/zsh/.zlogin")),
 ];
-/// Prompt de cmd: OSC 7 con la carpeta ($P) terminado en ESC \\, y luego el
-/// prompt de siempre (C:\\carpeta>).
-const CMD_PROMPT: &str = "$E]7;file://localhost/$P$E\\$P$G";
+/// Prompt de cmd: fin del comando anterior (OSC 133;D, sin código: cmd no
+/// lo puede poner en el prompt), carpeta (OSC 7, $P), inicio del prompt
+/// (OSC 133;A) y el prompt de siempre (C:\\carpeta>). Cada OSC termina en
+/// ESC \\. El inicio de cada comando lo marca la app al mandar la línea.
+const CMD_PROMPT: &str = "$E]133;D$E\\$E]7;file://localhost/$P$E\\$E]133;A$E\\$P$G";
 const BASH_RC: &str = include_str!("../shell/morph.bash");
 
 /// Integración para PowerShell: avisa la carpeta actual (OSC 7) en cada
@@ -112,6 +114,7 @@ pub enum ShellKind {
     Bash,
     PowerShell,
     Cmd,
+    Wsl,
     Other,
 }
 
@@ -126,11 +129,16 @@ pub fn kind_of(shell: &str) -> ShellKind {
         "bash" => ShellKind::Bash,
         "powershell" | "pwsh" => ShellKind::PowerShell,
         "cmd" => ShellKind::Cmd,
+        "wsl" => ShellKind::Wsl,
         _ => ShellKind::Other,
     }
 }
 
 fn write_if_changed(path: &Path, content: &str) -> std::io::Result<()> {
+    // Un checkout en Windows puede convertir los saltos de línea a CRLF:
+    // bash (Git Bash o WSL) falla con "\r". Siempre se escriben con LF.
+    let content = content.replace("\r\n", "\n");
+    let content = content.as_str();
     if std::fs::read_to_string(path).map(|c| c == content).unwrap_or(false) {
         return Ok(());
     }
@@ -149,7 +157,7 @@ fn install(dir: &Path) -> std::io::Result<()> {
 
 /// Arma el comando del shell con la integración de Terminal Morph. Si algo
 /// falla al prepararla, se abre el shell normal.
-pub fn build_command(shell: &str, style: &InputStyle, data_dir: Option<PathBuf>) -> CommandBuilder {
+pub fn build_command(shell: &str, style: &InputStyle, data_dir: Option<PathBuf>, cwd: Option<&str>) -> CommandBuilder {
     let mut cmd = CommandBuilder::new(shell);
     cmd.env("MORPH_HIGHLIGHT", if style.highlight { "1" } else { "0" });
     cmd.env("MORPH_UNDERLINE", if style.underline { "1" } else { "0" });
@@ -179,6 +187,27 @@ pub fn build_command(shell: &str, style: &InputStyle, data_dir: Option<PathBuf>)
             let setup = pwsh_setup(style);
             cmd.args(["-NoLogo", "-NoExit", "-Command", &setup]);
         }
+        // WSL: el mismo bash de siempre con nuestra integración, leída desde
+        // la carpeta de Windows (/mnt/c/…). Los MORPH_* pasan por WSLENV y la
+        // carpeta de Linux de la pestaña (p. ej. /home/ana) con --cd.
+        (ShellKind::Wsl, true) => {
+            let rc = dir.unwrap().join("morph.bash");
+            let mut wslenv = std::env::var("WSLENV").unwrap_or_default();
+            for k in ["MORPH_HIGHLIGHT", "MORPH_UNDERLINE", "MORPH_CMD_COLOR", "MORPH_CMD_SGR", "TERM_PROGRAM"] {
+                if !wslenv.is_empty() {
+                    wslenv.push(':');
+                }
+                wslenv.push_str(k);
+            }
+            cmd.env("WSLENV", wslenv);
+            if let Some(c) = cwd.filter(|c| c.starts_with('/')) {
+                cmd.args(["--cd", c]);
+            }
+            match win_to_wsl(&rc.to_string_lossy()) {
+                Some(p) => cmd.args(["-e", "bash", "--rcfile", &p, "-i"]),
+                None => {}
+            }
+        }
         // cmd no tiene ganchos antes/después de cada comando: solo avisa la
         // carpeta (OSC 7) desde el prompt, así la pestaña es una terminal normal
         // (sin vista de chat) que sí sabe dónde está. Se respeta un PROMPT propio.
@@ -198,9 +227,26 @@ pub fn build_command(shell: &str, style: &InputStyle, data_dir: Option<PathBuf>)
     cmd
 }
 
+/// C:\\Users\\ana\\x → /mnt/c/Users/ana/x (cómo ve WSL los discos de Windows).
+fn win_to_wsl(p: &str) -> Option<String> {
+    let mut chars = p.chars();
+    let drive = chars.next()?;
+    if !drive.is_ascii_alphabetic() || chars.next()? != ':' {
+        return None;
+    }
+    let rest: String = chars.collect::<String>().replace('\\', "/");
+    Some(format!("/mnt/{}{}", drive.to_ascii_lowercase(), rest))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rutas_para_wsl() {
+        assert_eq!(win_to_wsl("C:\\Users\\Ana Pérez\\AppData\\morph.bash").as_deref(), Some("/mnt/c/Users/Ana Pérez/AppData/morph.bash"));
+        assert_eq!(win_to_wsl("/home/ana"), None);
+    }
 
     #[test]
     fn reconoce_shells() {
@@ -209,7 +255,9 @@ mod tests {
         assert_eq!(kind_of("powershell.exe"), ShellKind::PowerShell);
         assert_eq!(kind_of("/usr/local/bin/fish"), ShellKind::Other);
         assert_eq!(kind_of("cmd.exe"), ShellKind::Cmd);
-        assert_eq!(CMD_PROMPT, "$E]7;file://localhost/$P$E\\$P$G");
+        assert_eq!(kind_of("wsl.exe"), ShellKind::Wsl);
+        assert!(CMD_PROMPT.starts_with("$E]133;D$E\\"));
+        assert!(CMD_PROMPT.ends_with("$E]133;A$E\\$P$G"));
     }
 
     #[test]
@@ -250,7 +298,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("morph-test-{}", std::process::id()));
         install(&dir).unwrap();
         assert!(dir.join("zsh/.zshrc").exists());
-        assert!(dir.join("morph.bash").exists());
+        assert!(!std::fs::read_to_string(dir.join("morph.bash")).unwrap().contains('\r'));
+        write_if_changed(&dir.join("x.sh"), "a\r\nb\r\n").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("x.sh")).unwrap(), "a\nb\n");
         std::fs::remove_dir_all(dir).ok();
     }
 }

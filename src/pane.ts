@@ -8,7 +8,7 @@ import { ChatLog } from "./chat";
 import { Composer } from "./composer";
 import { fontStack, type Settings } from "./settings";
 import { inputTextStyle, resolveTheme, terminalTheme } from "./themes";
-import { isPasswordPrompt, parseOsc7, tools } from "./tools";
+import { isCmdShell, isPasswordPrompt, parseOsc7, tools } from "./tools";
 
 /** Un comando que corrió en el panel (según las marcas del shell). */
 export interface CommandRecord {
@@ -71,6 +71,24 @@ export class Pane {
   title = "shell";
   /** Shell propio de esta pestaña (p. ej. cmd); vacío = el de Ajustes. */
   shell = "";
+  /** Comando enviado a cmd, esperando el salto de línea para marcar su inicio. */
+  private synthCmd: string | null = null;
+
+  private synthTimer = 0;
+
+  /** Marca el inicio del comando enviado a cmd (texto + OSC 133;C). */
+  private flushSynth(): void {
+    clearTimeout(this.synthTimer);
+    if (this.synthCmd === null) return;
+    const cmd = this.synthCmd.replace(/[\x00-\x1f\x7f]/g, " ");
+    this.synthCmd = null;
+    this.term.write(`\x1b]1717;cmd;${cmd}\x07\x1b]133;C\x07`);
+  }
+
+  /** El shell no avisa el inicio de cada comando (cmd): lo marca la app. */
+  private get noPreexec(): boolean {
+    return isCmdShell(this.shell || this.settings.shell);
+  }
   /** Carpeta actual, según avisa el shell (OSC 7) en cada prompt. */
   cwd: string | null = null;
   ptyId: number | null = null;
@@ -121,6 +139,14 @@ export class Pane {
       {
         write: (d) => {
           if (this.ptyId === null) return;
+          // cmd no avisa cuándo empieza un comando: lo marcamos nosotros con
+          // el salto de línea que sigue al Enter (ver onOutput).
+          if (this.noPreexec && !this.running && d.endsWith("\r") && d.trim()) {
+            this.synthCmd = d.slice(0, -1);
+            // Si la consola redibuja sin salto de línea, se marca igual al poco rato.
+            clearTimeout(this.synthTimer);
+            this.synthTimer = window.setTimeout(() => this.flushSynth(), 300);
+          }
           backend.write(this.ptyId, d);
           // Si el shell no empieza el comando ni vuelve al prompt (p. ej. falta cerrar un "for"
           // o unas comillas), se muestra la terminal para que se vea lo que está esperando.
@@ -408,6 +434,15 @@ export class Pane {
   }
 
   private onOutput(d: Uint8Array | string): void {
+    if (this.synthCmd !== null) {
+      const i = typeof d === "string" ? d.indexOf("\n") : d.indexOf(10);
+      if (i >= 0) {
+        // Lo de antes del salto es el eco de la línea; lo de después, la salida.
+        this.term.write(d.slice(0, i + 1) as typeof d);
+        this.flushSynth();
+        d = d.slice(i + 1) as typeof d;
+      }
+    }
     this.term.write(d);
     this.lastOutput = Date.now();
     if (this.taps.size) {
@@ -464,6 +499,10 @@ export class Pane {
     this.el.style.setProperty("--pad-y", `${s.paddingY}px`);
     this.el.style.setProperty("--composer-min", `${Math.round(s.fontSize * s.lineHeight * 3 + 30)}px`);
     this.el.style.setProperty("--composer-font", `${s.fontSize}px/${s.lineHeight} ${fontStack(s.fontFamily)}`);
+    // Las burbujas del chat usan la letra de Ajustes (un poco más chica que la terminal).
+    this.el.style.setProperty("--chat-font", `${Math.max(9, s.fontSize - 1)}px/${Math.max(1.35, s.lineHeight)} ${fontStack(s.fontFamily)}`);
+    this.el.style.setProperty("--chat-weight", s.fontWeight);
+    this.el.style.setProperty("--chat-spacing", `${s.letterSpacing}px`);
     const input = inputTextStyle(resolveTheme(s.theme, s.customThemes), { highlight: s.highlightInput, underline: s.underlineInput, color: s.inputColor });
     this.el.style.setProperty("--input-color", input.color);
     this.el.style.setProperty("--input-deco", input.decoration);
