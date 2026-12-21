@@ -117,6 +117,8 @@ pub fn run() {
             local::context_snippet,
             devtools::project_scan,
             devtools::files_exist,
+            devtools::temp_result_path,
+            devtools::format_text,
             system::detect_shells,
             system::on_battery,
             system::diagnostics,

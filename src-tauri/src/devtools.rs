@@ -41,6 +41,8 @@ pub struct ProjectInfo {
     pub venv_python: Option<String>,
     pub scripts: Vec<Script>,
     pub runtimes: Vec<Runtime>,
+    /// Con qué se corren las pruebas: vitest, jest o pytest.
+    pub test_kind: Option<String>,
 }
 
 const MARKERS: [&str; 17] = [
@@ -162,6 +164,19 @@ pub fn parse_package_json(text: &str, pm: &str) -> (Option<String>, Vec<Script>,
     }
     let name = v.get("name").and_then(|x| x.as_str()).map(String::from);
     (name, scripts, runtimes)
+}
+
+/// vitest o jest, si el proyecto los tiene como dependencia.
+pub fn js_test_kind(package_json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(package_json).ok()?;
+    let has = |dep: &str| ["devDependencies", "dependencies"].iter().any(|k| v.get(k).and_then(|d| d.get(dep)).is_some());
+    if has("vitest") {
+        Some("vitest".into())
+    } else if has("jest") {
+        Some("jest".into())
+    } else {
+        None
+    }
 }
 
 /// Tareas de deno.json (sin comentarios: deno.jsonc solo si no los tiene).
@@ -361,6 +376,7 @@ pub fn scan(dir: &Path, home: Option<&Path>) -> Option<ProjectInfo> {
     let mut runtimes = vec![];
     let mut name = None;
     let mut node_pm = None;
+    let mut test_kind: Option<String> = None;
 
     // Versiones pedidas en archivos sueltos (tienen prioridad sobre package.json).
     for (f, kind) in [(".nvmrc", "node"), (".node-version", "node"), (".python-version", "python")] {
@@ -391,6 +407,7 @@ pub fn scan(dir: &Path, home: Option<&Path>) -> Option<ProjectInfo> {
         }
         name = n;
         node_pm = Some(pm);
+        test_kind = js_test_kind(&t);
     }
     if let Some(t) = file("deno.json").or_else(|| file("deno.jsonc")) {
         let mut s = parse_deno(&t);
@@ -446,6 +463,10 @@ pub fn scan(dir: &Path, home: Option<&Path>) -> Option<ProjectInfo> {
         if pytest && !scripts.iter().any(|s| s.name == "test" || s.name == "pytest") {
             scripts.push(Script { source: "python".into(), name: "pytest".into(), command: py_run(pm, "pytest"), detail: "pytest".into() });
         }
+        let has_pytest = pytest || ["requirements.txt", "requirements-dev.txt", "pyproject.toml"].iter().any(|f| file(f).is_some_and(|t| t.contains("pytest")));
+        if test_kind.is_none() && has_pytest {
+            test_kind = Some("pytest".into());
+        }
     }
 
     for f in ["justfile", "Justfile", ".justfile"] {
@@ -472,7 +493,7 @@ pub fn scan(dir: &Path, home: Option<&Path>) -> Option<ProjectInfo> {
     }
 
     let name = name.unwrap_or_else(|| root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-    Some(ProjectInfo { root: root.to_string_lossy().into_owned(), name, node_pm, python_pm, venv, venv_python, scripts, runtimes })
+    Some(ProjectInfo { root: root.to_string_lossy().into_owned(), name, node_pm, python_pm, venv, venv_python, scripts, runtimes, test_kind })
 }
 
 /// Lo que hay para programar en la carpeta (o en la del proyecto que la contiene).
@@ -485,6 +506,162 @@ pub fn project_scan(dir: String) -> Option<ProjectInfo> {
 #[tauri::command(async)]
 pub fn files_exist(paths: Vec<String>) -> Vec<bool> {
     paths.iter().take(200).map(|p| Path::new(p).is_file()).collect()
+}
+
+/// Ruta para el resultado de una corrida de pruebas (en la carpeta temporal);
+/// se borra el resultado anterior.
+#[tauri::command(async)]
+pub fn temp_result_path(name: String) -> Result<String, String> {
+    let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).take(60).collect();
+    let dir = std::env::temp_dir().join("terminal-morph");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let p = dir.join(if safe.is_empty() { "resultado".into() } else { safe });
+    let _ = std::fs::remove_file(&p);
+    Ok(p.to_string_lossy().into_owned())
+}
+
+// ---------- Formatear al guardar ----------
+
+/// PATH de tu shell de login (las apps abiertas desde el Finder no lo heredan:
+/// sin esto no se encuentran node, ruff ni black). Se calcula una vez.
+fn user_path() -> Option<std::ffi::OsString> {
+    static CACHE: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            if cfg!(windows) {
+                return std::env::var_os("PATH");
+            }
+            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+            let mut child = crate::proc::quiet(&shell)
+                .args(["-ilc", "printf '__MORPH_PATH__%s__MORPH_PATH__' \"$PATH\""])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .ok()?;
+            let start = std::time::Instant::now();
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) if start.elapsed() < std::time::Duration::from_secs(4) => std::thread::sleep(std::time::Duration::from_millis(30)),
+                    _ => {
+                        let _ = child.kill();
+                        return std::env::var_os("PATH");
+                    }
+                }
+            }
+            let out = child.wait_with_output().ok()?;
+            let text = String::from_utf8_lossy(&out.stdout);
+            let p = text.split("__MORPH_PATH__").nth(1).filter(|p| !p.is_empty());
+            p.map(std::ffi::OsString::from).or_else(|| std::env::var_os("PATH"))
+        })
+        .clone()
+}
+
+/// Busca un programa en una lista de carpetas (con .exe/.cmd en Windows).
+fn find_in(dirs: &[PathBuf], exe: &str) -> Option<PathBuf> {
+    let names: Vec<String> = if cfg!(windows) { vec![format!("{exe}.exe"), format!("{exe}.cmd"), exe.into()] } else { vec![exe.into()] };
+    dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
+}
+
+/// node_modules/.bin del proyecto (o de una carpeta de arriba, en monorepos).
+fn node_bins(root: &Path) -> Vec<PathBuf> {
+    root.ancestors().take(4).map(|d| d.join("node_modules").join(".bin")).filter(|d| d.is_dir()).collect()
+}
+
+fn venv_bins(root: &Path) -> Vec<PathBuf> {
+    [".venv", "venv"]
+        .iter()
+        .flat_map(|v| [root.join(v).join("bin"), root.join(v).join("Scripts")])
+        .filter(|d| d.is_dir())
+        .collect()
+}
+
+/// Qué formateador usar para un archivo: (programa, argumentos). Solo si el
+/// proyecto lo tiene configurado e instalado; si no, se guarda tal cual.
+pub fn pick_formatter(file: &Path, root: &Path, path_dirs: &[PathBuf]) -> Option<(PathBuf, Vec<String>)> {
+    let ext = file.extension()?.to_str()?.to_ascii_lowercase();
+    let f = file.to_string_lossy().into_owned();
+    let web = ["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "json", "jsonc", "css", "scss", "less", "html", "vue", "svelte", "astro", "md", "mdx", "yaml", "yml", "graphql"];
+    if web.contains(&ext.as_str()) {
+        let bins = node_bins(root);
+        let biome_cfg = root.ancestors().take(4).any(|d| d.join("biome.json").is_file() || d.join("biome.jsonc").is_file());
+        if biome_cfg {
+            if let Some(b) = find_in(&bins, "biome") {
+                return Some((b, vec!["format".into(), format!("--stdin-file-path={f}")]));
+            }
+        }
+        if let Some(p) = find_in(&bins, "prettier") {
+            return Some((p, vec!["--stdin-filepath".into(), f]));
+        }
+        return None;
+    }
+    if ext == "py" || ext == "pyi" {
+        let pyproject = read(&root.join("pyproject.toml")).unwrap_or_default();
+        let mut dirs = venv_bins(root);
+        dirs.extend_from_slice(path_dirs);
+        let ruff_cfg = pyproject.contains("[tool.ruff") || root.join("ruff.toml").is_file() || root.join(".ruff.toml").is_file();
+        if ruff_cfg {
+            if let Some(r) = find_in(&dirs, "ruff") {
+                return Some((r, vec!["format".into(), "--stdin-filename".into(), f, "-".into()]));
+            }
+        }
+        if pyproject.contains("[tool.black") {
+            if let Some(b) = find_in(&dirs, "black") {
+                return Some((b, vec!["-q".into(), "--stdin-filename".into(), f, "-".into()]));
+            }
+        }
+    }
+    None
+}
+
+/// Formatea el texto de un archivo con el formateador del proyecto.
+/// `Ok(None)` = el proyecto no tiene formateador para ese tipo de archivo.
+#[tauri::command(async)]
+pub fn format_text(path: String, text: String) -> Result<Option<String>, String> {
+    use std::io::Write;
+    let file = Path::new(&path);
+    let dir = file.parent().ok_or("ruta sin carpeta")?;
+    let root = find_root(dir, home().as_deref()).unwrap_or_else(|| dir.to_path_buf());
+    let path_var = user_path();
+    let path_dirs: Vec<PathBuf> = path_var.as_ref().map(|p| std::env::split_paths(p).collect()).unwrap_or_default();
+    let Some((prog, args)) = pick_formatter(file, &root, &path_dirs) else { return Ok(None) };
+    let mut cmd = crate::proc::quiet(&prog);
+    cmd.args(&args).current_dir(&root).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    if let Some(p) = &path_var {
+        cmd.env("PATH", p);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("no se pudo correr {}: {e}", prog.display()))?;
+    let mut stdin = child.stdin.take().ok_or("sin stdin")?;
+    let input = text.clone();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(input.as_bytes());
+    });
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() < std::time::Duration::from_secs(15) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                return Err("el formateador tardó demasiado".into());
+            }
+        }
+    }
+    let _ = writer.join();
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let name = prog.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let first = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("error").trim();
+        return Err(format!("{name}: {}", first.chars().take(200).collect::<String>()));
+    }
+    let formatted = String::from_utf8(out.stdout).map_err(|_| "salida no es UTF-8".to_string())?;
+    // Un formateador que no devuelve nada para un archivo con texto falló en silencio.
+    if formatted.trim().is_empty() && !text.trim().is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(formatted))
 }
 
 #[cfg(test)]
@@ -567,6 +744,39 @@ mod tests {
     }
 
     #[test]
+    fn elige_formateador() {
+        let d = tmp("fmt");
+        let bin = d.join("node_modules/.bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = |n: &str| if cfg!(windows) { format!("{n}.cmd") } else { n.to_string() };
+        std::fs::write(bin.join(exe("prettier")), "").unwrap();
+        let (p, args) = pick_formatter(&d.join("src/a.ts"), &d, &[]).unwrap();
+        assert!(p.ends_with(exe("prettier")));
+        assert_eq!(args[0], "--stdin-filepath");
+        // Con biome.json y biome instalado gana Biome.
+        std::fs::write(d.join("biome.json"), "{}").unwrap();
+        std::fs::write(bin.join(exe("biome")), "").unwrap();
+        assert!(pick_formatter(&d.join("a.ts"), &d, &[]).unwrap().0.ends_with(exe("biome")));
+        // Python sin configuración de ruff/black: nada.
+        assert!(pick_formatter(&d.join("a.py"), &d, &[]).is_none());
+        std::fs::write(d.join("pyproject.toml"), "[tool.ruff]\nline-length = 100\n").unwrap();
+        let vb = d.join(if cfg!(windows) { ".venv/Scripts" } else { ".venv/bin" });
+        std::fs::create_dir_all(&vb).unwrap();
+        std::fs::write(vb.join(if cfg!(windows) { "ruff.exe" } else { "ruff" }), "").unwrap();
+        let (_, args) = pick_formatter(&d.join("a.py"), &d, &[]).unwrap();
+        assert_eq!(args[0], "format");
+        assert!(pick_formatter(&d.join("a.rs"), &d, &[]).is_none());
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn detecta_pruebas() {
+        assert_eq!(js_test_kind(r#"{"devDependencies":{"vitest":"^3"}}"#).as_deref(), Some("vitest"));
+        assert_eq!(js_test_kind(r#"{"devDependencies":{"jest":"^29"}}"#).as_deref(), Some("jest"));
+        assert_eq!(js_test_kind(r#"{"dependencies":{"react":"^19"}}"#), None);
+    }
+
+    #[test]
     fn proyecto_de_django() {
         let d = tmp("django");
         std::fs::write(d.join("manage.py"), "").unwrap();
@@ -576,6 +786,7 @@ mod tests {
         let cmds: Vec<&str> = p.scripts.iter().map(|s| s.command.as_str()).collect();
         assert!(cmds.contains(&"python manage.py runserver"));
         assert!(cmds.contains(&"pytest"));
+        assert_eq!(p.test_kind.as_deref(), Some("pytest"));
         std::fs::remove_dir_all(d).ok();
     }
 }

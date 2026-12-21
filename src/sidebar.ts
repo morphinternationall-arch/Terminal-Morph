@@ -4,7 +4,7 @@ import { layoutGraph, type GraphRow } from "./graph";
 import type { ArchivedTab } from "./archive";
 import { baseName, envLoadCommand, localUrl, maskValue, shellQuote, userQuote, tools, type Commit, type Container, type DockerInfo, type Entry, type EnvInfo, type GitStatus, type Listener } from "./tools";
 import { isInside } from "./session-state";
-import { dev, shortVersion, type EnvReport, type ProjectInfo } from "./devtools";
+import { depCommands, dev, shortVersion, type EnvReport, type ProjectInfo, type TestResults } from "./devtools";
 
 export interface SidebarHost {
   /** Abre una pestaña nueva, opcionalmente en una carpeta y con un comando. */
@@ -26,6 +26,18 @@ export interface SidebarHost {
   deleteArchived(id: string): void;
   /** Abre el visor de logs de un contenedor. */
   openDockerLogs(container: string): void;
+  /** Corre las pruebas del proyecto (todas o solo los archivos que fallaron). */
+  runTests(p: ProjectInfo, onlyFailed: boolean): void;
+  /** Abre un archivo en el editor en una línea. */
+  openFileAt(path: string, line?: number): void;
+}
+
+/** Estado de las pruebas de un proyecto. */
+export interface TestState {
+  running: boolean;
+  results: TestResults | null;
+  error: string | null;
+  finishedAt: number | null;
 }
 
 const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
@@ -81,6 +93,7 @@ export class Sidebar {
   private project: ProjectInfo | null = null;
   private shellEnv: EnvReport | null = null;
   private allScripts = false;
+  private tests = new Map<string, TestState>();
 
   constructor(private host: SidebarHost) {
     try {
@@ -696,6 +709,52 @@ export class Sidebar {
     if (this.project) this.renderTerminal();
   }
 
+  /** El proyecto de la carpeta actual (lo que muestra la sección "Proyecto"). */
+  currentProject(): ProjectInfo | null {
+    return this.project;
+  }
+
+  /** Cambió el estado de las pruebas de un proyecto. */
+  setTests(root: string, state: TestState): void {
+    this.tests.set(root, state);
+    this.renderTerminal();
+  }
+
+  /** Pruebas: correrlas, resumen y las que fallaron (clic abre el archivo en la línea). */
+  private testsBlock(p: ProjectInfo): HTMLElement[] {
+    if (!p.test_kind) return [];
+    const st = this.tests.get(p.root);
+    const out: HTMLElement[] = [];
+    const head = h("div", { class: "sb-tests-head" });
+    const r = st?.results;
+    const summary = st?.running
+      ? h("span", { class: "sb-tests-sum running" }, t("Corriendo {tool}…", { tool: p.test_kind }))
+      : r
+        ? h("span", { class: "sb-tests-sum" + (r.failed ? " bad" : " ok") }, `${r.failed ? "✗ " + r.failed : "✓"} · ${t("{n} pasaron", { n: r.passed })}` + (r.skipped ? ` · ${t("{n} omitidas", { n: r.skipped })}` : "") + (r.durationMs !== null ? ` · ${(r.durationMs / 1000).toFixed(1)} s` : ""))
+        : h("span", { class: "sb-tests-sum" }, t("Pruebas · {tool}", { tool: p.test_kind }));
+    head.append(summary);
+    const btn = (label: string, title: string, only: boolean) => {
+      const b = h("button", { class: "sb-chip action", title }, label);
+      if (st?.running) b.setAttribute("disabled", "");
+      b.addEventListener("click", () => this.host.runTests(p, only));
+      return b;
+    };
+    if (r?.failed && r.failedFiles.length) head.append(btn(t("Repetir fallidas"), t("Correr solo los archivos de pruebas que fallaron"), true));
+    head.append(btn(r ? t("Correr todas") : t("Correr"), t("Correr las pruebas en una pestaña; aquí se ve el resultado"), false));
+    out.push(head);
+    if (st?.error) out.push(h("p", { class: "sb-warn" }, st.error));
+    for (const f of (r?.failures ?? []).slice(0, 30)) {
+      const where = f.file.replace(/\\/g, "/").split("/").pop() + (f.line ? `:${f.line}` : "");
+      const row = h("button", { class: "sb-row sb-fail", title: `${f.name}\n${f.message}\n${f.file}${f.line ? ":" + f.line : ""}` },
+        h("span", { class: "sb-fail-x", "aria-hidden": "true" }, "✗"),
+        h("span", { class: "sb-fail-body" }, h("span", { class: "sb-name" }, f.name), h("span", { class: "sb-detail" }, f.message || where)),
+        h("span", { class: "sb-count mono" }, where));
+      row.addEventListener("click", () => this.host.openFileAt(f.file, f.line));
+      out.push(row);
+    }
+    return out;
+  }
+
   /** Scripts del proyecto (un clic los corre) y las versiones de Node/Python que pide. */
   private projectSection(): HTMLElement | null {
     const p = this.project;
@@ -752,7 +811,22 @@ export class Sidebar {
       });
       list.append(more);
     }
-    if (!p.scripts.length && !chips.childElementCount) return null;
+    const tests = this.testsBlock(p);
+    if (tests.length) list.append(h("div", { class: "sb-sub" }, t("Pruebas")), ...tests);
+    const hasPython = !!p.python_pm || !!p.venv || p.test_kind === "pytest" || p.runtimes.some((r) => r.kind === "python") || p.scripts.some((x) => ["python", "django", "poe", "pdm", "hatch"].includes(x.source));
+    const deps = depCommands({ ...p, hasPython });
+    if (deps.length) {
+      list.append(h("div", { class: "sb-sub" }, t("Dependencias")));
+      const row = h("div", { class: "sb-chips" });
+      for (const d of deps) {
+        const lang = deps.some((x) => x.lang !== d.lang) ? (d.lang === "js" ? " (JS)" : " (Python)") : "";
+        const b = h("button", { class: "sb-chip action soft", title: `${d.command}\n${t("Clic: correrlo en una pestaña nueva")}` }, (d.kind === "outdated" ? t("Desactualizadas") : t("Vulnerabilidades")) + lang);
+        b.addEventListener("click", () => this.host.openTab(p.root, d.command + "\r"));
+        row.append(b);
+      }
+      list.append(row);
+    }
+    if (!p.scripts.length && !chips.childElementCount && !tests.length) return null;
     return this.section(t("Proyecto · {name}", { name: p.name }), list);
   }
 

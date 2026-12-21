@@ -13,6 +13,8 @@ export interface ProjectInfo {
   venv_python: string | null;
   scripts: Script[];
   runtimes: Runtime[];
+  /** Con qué se corren las pruebas: vitest, jest o pytest. */
+  test_kind: string | null;
 }
 
 const demoProject: ProjectInfo = {
@@ -29,11 +31,32 @@ const demoProject: ProjectInfo = {
     { source: "pnpm", name: "lint", command: "pnpm run lint", detail: "eslint ." },
   ],
   runtimes: [{ kind: "node", version: "22", file: ".nvmrc" }],
+  test_kind: "vitest",
 };
+
+const demoResults = JSON.stringify({
+  numPassedTests: 41, numFailedTests: 2, numPendingTests: 1, startTime: 1, success: false,
+  testResults: [
+    { name: "/demo/src/retry.test.ts", status: "failed", message: "", endTime: 3201, assertionResults: [
+      { fullName: "reintentos espera entre intentos", status: "failed", failureMessages: ["AssertionError: expected 3 to be 2\n    at /demo/src/retry.test.ts:18:17"] },
+      { fullName: "reintentos se rinde al tercer error", status: "failed", failureMessages: ["Error: timeout\n    at /demo/src/retry.test.ts:31:5"] },
+      { fullName: "reintentos funciona", status: "passed", failureMessages: [] },
+    ] },
+  ],
+});
 
 export const dev = {
   projectScan: (dir: string): Promise<ProjectInfo | null> =>
     isTauri() ? invoke<ProjectInfo | null>("project_scan", { dir }).catch(() => null) : Promise.resolve(dir.startsWith("/demo") ? demoProject : null),
+  /** Ruta temporal para el resultado de las pruebas (borra el anterior). */
+  tempResultPath: (name: string): Promise<string> =>
+    isTauri() ? invoke<string>("temp_result_path", { name }) : Promise.resolve(`/demo/.tmp/${name}`),
+  /** Texto formateado con el formateador del proyecto; null si no tiene. */
+  formatText: (path: string, text: string): Promise<string | null> =>
+    isTauri() ? invoke<string | null>("format_text", { path, text }) : Promise.resolve(null),
+  /** Resultado de pruebas guardado por el corredor (en el modo demostración, uno de ejemplo). */
+  readResult: (path: string): Promise<string> =>
+    isTauri() ? invoke<string>("read_text_file", { path }) : Promise.resolve(demoResults),
   filesExist: (paths: string[]): Promise<boolean[]> =>
     isTauri() ? invoke<boolean[]>("files_exist", { paths }).catch(() => paths.map(() => false)) : Promise.resolve(paths.map((p) => p.startsWith("/demo/"))),
 };
@@ -126,4 +149,178 @@ export function resolveRef(path: string, cwd: string | null, home: string | null
     else if (seg && seg !== ".") parts.push(seg);
   }
   return parts.join("/") || "/";
+}
+
+// ---------- Comandos: pruebas, correr un archivo, dependencias ----------
+
+const isWin = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+
+/** Comillas para el shell (PowerShell en Windows, sh en lo demás). */
+export function quoteArg(s: string, windows = isWin): string {
+  if (/^[\w@%+=:,./\\-]+$/.test(s)) return s;
+  return windows ? `'${s.replace(/'/g, "''")}'` : `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Cómo correr un binario de node_modules con el gestor del proyecto. */
+export function nodeExec(pm: string | null): string {
+  return { pnpm: "pnpm exec", yarn: "yarn", bun: "bunx" }[pm ?? ""] ?? "npx";
+}
+
+/** Cómo correr algo de Python con el gestor del proyecto (uv run…). */
+export function pyRun(pm: string | null, cmd: string): string {
+  return pm && ["uv", "poetry", "pdm", "pipenv"].includes(pm) ? `${pm} run ${cmd}` : cmd;
+}
+
+/** Ruta relativa a la carpeta del proyecto (con / aunque sea Windows). */
+export function relPath(path: string, root: string): string {
+  const p = path.replace(/\\/g, "/");
+  const r = root.replace(/\\/g, "/").replace(/\/+$/, "");
+  return p.toLowerCase().startsWith(r.toLowerCase() + "/") ? p.slice(r.length + 1) : p;
+}
+
+/**
+ * Comando para correr las pruebas guardando el resultado en `out` (JSON de
+ * Vitest/Jest o JUnit de pytest). `files`: solo esos archivos (los que
+ * fallaron); en pytest se usa --lf (los que fallaron la última vez).
+ */
+export function testCommand(p: Pick<ProjectInfo, "test_kind" | "node_pm" | "python_pm" | "root">, out: string, failedFiles: string[] = [], windows = isWin): string | null {
+  const q = (s: string) => quoteArg(s, windows);
+  const files = failedFiles.map((f) => q(relPath(f, p.root))).join(" ");
+  const only = files ? ` ${files}` : "";
+  switch (p.test_kind) {
+    case "vitest":
+      return `${nodeExec(p.node_pm)} vitest run${only} --reporter=default --reporter=json --outputFile.json ${q(out)}`;
+    case "jest":
+      return `${nodeExec(p.node_pm)} jest${only} --json --outputFile ${q(out)}`;
+    case "pytest":
+      return `${pyRun(p.python_pm, "pytest")}${failedFiles.length ? " --lf" : ""} -o junit_family=xunit1 --junitxml ${q(out)}`;
+    default:
+      return null;
+  }
+}
+
+export interface TestFailure { name: string; file: string; line?: number; message: string }
+export interface TestResults {
+  passed: number;
+  failed: number;
+  skipped: number;
+  durationMs: number | null;
+  failures: TestFailure[];
+  /** Archivos con pruebas que fallaron (para repetir solo esos). */
+  failedFiles: string[];
+}
+
+/** Primera línea útil de un mensaje de error, sin colores. */
+const firstLine = (m: string) => (m.replace(/\x1b\[[0-9;]*m/g, "").split("\n").map((l) => l.trim()).find(Boolean) ?? "").slice(0, 300);
+
+/** Línea del archivo de la prueba dentro de un stack ("…/retry.test.ts:18:17"). */
+function lineIn(message: string, file: string): number | undefined {
+  const base = file.replace(/\\/g, "/").split("/").pop()!;
+  for (const r of findFileRefs(message.replace(/\x1b\[[0-9;]*m/g, ""))) {
+    if (r.line && r.path.replace(/\\/g, "/").endsWith(base)) return r.line;
+  }
+  return undefined;
+}
+
+/** Resultado de Vitest (--reporter=json) o Jest (--json): el mismo formato. */
+export function parseJestJson(text: string): TestResults | null {
+  let v: any;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!v || !Array.isArray(v.testResults)) return null;
+  const failures: TestFailure[] = [];
+  const failedFiles = new Set<string>();
+  let end = 0;
+  for (const f of v.testResults) {
+    const file = String(f.name ?? "");
+    end = Math.max(end, Number(f.endTime) || 0);
+    const asserts: any[] = Array.isArray(f.assertionResults) ? f.assertionResults : [];
+    let failedHere = false;
+    for (const a of asserts) {
+      if (a.status !== "failed") continue;
+      failedHere = true;
+      const msg = (a.failureMessages ?? []).join("\n");
+      failures.push({ name: String(a.fullName ?? a.title ?? ""), file, line: a.location?.line ?? lineIn(msg, file), message: firstLine(msg) });
+    }
+    if (f.status === "failed" && !failedHere) {
+      // El archivo no llegó a correr (error de sintaxis, import que falta…).
+      failures.push({ name: file.replace(/\\/g, "/").split("/").pop()!, file, line: lineIn(String(f.message ?? ""), file), message: firstLine(String(f.message ?? "")) });
+      failedHere = true;
+    }
+    if (failedHere) failedFiles.add(file);
+  }
+  const start = Number(v.startTime) || 0;
+  return {
+    passed: Number(v.numPassedTests) || 0,
+    failed: Number(v.numFailedTests) || failures.length,
+    skipped: (Number(v.numPendingTests) || 0) + (Number(v.numTodoTests) || 0),
+    durationMs: start && end > start ? end - start : null,
+    failures,
+    failedFiles: [...failedFiles],
+  };
+}
+
+const unxml = (s: string) => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#10;/g, "\n").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&amp;/g, "&");
+const attrs = (s: string) => Object.fromEntries([...s.matchAll(/([\w:-]+)="([^"]*)"/g)].map((m) => [m[1], unxml(m[2])]));
+
+/** Resultado de pytest (--junitxml con junit_family=xunit1, que trae archivo y línea). */
+export function parseJunitXml(text: string, root: string): TestResults | null {
+  if (!/<testsuite/.test(text)) return null;
+  let passed = 0;
+  let skipped = 0;
+  let time = 0;
+  const failures: TestFailure[] = [];
+  const failedFiles = new Set<string>();
+  for (const s of text.matchAll(/<testsuite\b([^>]*)>/g)) time += Number(attrs(s[1]).time) || 0;
+  for (const m of text.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)) {
+    const a = attrs(m[1]);
+    const body = m[2] ?? "";
+    const bad = /<(failure|error)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/.exec(body);
+    if (bad) {
+      const b = attrs(bad[2]);
+      const rel = a.file ?? (a.classname ?? "").replace(/\./g, "/") + ".py";
+      const file = /^([A-Za-z]:)?[\\/]/.test(rel) ? rel : root.replace(/[\\/]+$/, "") + "/" + rel;
+      const line = a.line !== undefined && a.line !== "" ? Number(a.line) + 1 : undefined; // pytest cuenta desde 0
+      failures.push({ name: a.name ?? "", file, line, message: firstLine(b.message || unxml(bad[3] ?? "")) });
+      failedFiles.add(file);
+    } else if (/<skipped\b/.test(body)) skipped++;
+    else passed++;
+  }
+  return { passed, failed: failures.length, skipped, durationMs: time ? Math.round(time * 1000) : null, failures, failedFiles: [...failedFiles] };
+}
+
+/** Comando para correr un archivo, desde la carpeta del proyecto. null = no se sabe correr. */
+export function runFileCommand(path: string, p: Pick<ProjectInfo, "root" | "node_pm" | "python_pm"> | null, windows = isWin): string | null {
+  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  const rel = quoteArg(p ? relPath(path, p.root) : path, windows);
+  const pm = p?.node_pm ?? null;
+  if (ext === "py") return pyRun(p?.python_pm ?? null, `${windows ? "python" : "python3"} ${rel}`);
+  if (["js", "mjs", "cjs"].includes(ext)) return pm === "bun" ? `bun ${rel}` : pm === "deno" ? `deno run ${rel}` : `node ${rel}`;
+  if (["ts", "mts", "cts", "tsx", "jsx"].includes(ext)) return pm === "bun" ? `bun ${rel}` : pm === "deno" ? `deno run ${rel}` : `${nodeExec(pm)} tsx ${rel}`;
+  if (ext === "sh" || ext === "bash") return `bash ${rel}`;
+  if (ext === "zsh") return `zsh ${rel}`;
+  if (ext === "ps1") return `pwsh -File ${rel}`;
+  if (ext === "go") return `go run ${rel}`;
+  if (ext === "rb") return `ruby ${rel}`;
+  if (ext === "php") return `php ${rel}`;
+  return null;
+}
+
+/** Revisar dependencias desactualizadas y vulnerables con el gestor del proyecto. */
+export function depCommands(p: Pick<ProjectInfo, "node_pm" | "python_pm" | "venv" | "test_kind"> & { hasPython?: boolean }): { kind: "outdated" | "audit"; lang: "js" | "py"; command: string }[] {
+  const out: { kind: "outdated" | "audit"; lang: "js" | "py"; command: string }[] = [];
+  const pm = p.node_pm;
+  if (pm && pm !== "deno") {
+    out.push({ kind: "outdated", lang: "js", command: `${pm} outdated` });
+    out.push({ kind: "audit", lang: "js", command: `${pm} audit` });
+  }
+  if (p.python_pm || p.venv || p.hasPython) {
+    const py = p.python_pm;
+    out.push({ kind: "outdated", lang: "py", command: py === "uv" ? "uv pip list --outdated" : py === "poetry" ? "poetry show --outdated" : py === "pdm" ? "pdm outdated" : py === "pipenv" ? "pipenv update --outdated" : "pip list --outdated" });
+    out.push({ kind: "audit", lang: "py", command: py === "uv" ? "uvx pip-audit" : "pip-audit" });
+  }
+  return out;
 }

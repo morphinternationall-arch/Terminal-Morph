@@ -43,3 +43,68 @@ describe("entorno activo", () => {
     expect(envBadge(null)).toBe("");
   });
 });
+
+import { depCommands, parseJestJson, parseJunitXml, runFileCommand, testCommand } from "../src/devtools";
+
+describe("pruebas", () => {
+  const p = { root: "/home/ana/tienda", node_pm: "pnpm", python_pm: null, test_kind: "vitest" };
+
+  it("arma el comando con el resultado en un archivo", () => {
+    expect(testCommand(p, "/tmp/terminal-morph/r.json", [], false)).toBe("pnpm exec vitest run --reporter=default --reporter=json --outputFile.json /tmp/terminal-morph/r.json");
+    expect(testCommand(p, "/tmp/r.json", ["/home/ana/tienda/src/a.test.ts"], false)).toBe("pnpm exec vitest run src/a.test.ts --reporter=default --reporter=json --outputFile.json /tmp/r.json");
+    expect(testCommand({ ...p, node_pm: "npm", test_kind: "jest" }, "/tmp/mi carpeta/r.json", [], false)).toBe("npx jest --json --outputFile '/tmp/mi carpeta/r.json'");
+    expect(testCommand({ ...p, python_pm: "uv", test_kind: "pytest" }, "C:\\Users\\Ana Pérez\\r.xml", ["x"], true)).toBe("uv run pytest --lf -o junit_family=xunit1 --junitxml 'C:\\Users\\Ana Pérez\\r.xml'");
+    expect(testCommand({ ...p, test_kind: null }, "/tmp/r", [], false)).toBeNull();
+  });
+
+  it("lee el JSON de Vitest/Jest", () => {
+    const r = parseJestJson(JSON.stringify({
+      numPassedTests: 5, numFailedTests: 1, numPendingTests: 1, startTime: 1000,
+      testResults: [
+        { name: "/p/src/a.test.ts", status: "failed", endTime: 2500, assertionResults: [
+          { fullName: "suma", status: "failed", failureMessages: ["\x1b[31mAssertionError: expected 3 to be 2\x1b[0m\n    at /p/src/a.test.ts:12:9"] },
+          { fullName: "resta", status: "passed", failureMessages: [] },
+        ] },
+        { name: "/p/src/b.test.ts", status: "failed", message: "Error: Cannot find module './x'\n at /p/src/b.test.ts:1:1", assertionResults: [] },
+        { name: "/p/src/c.test.ts", status: "passed", assertionResults: [{ fullName: "ok", status: "passed" }] },
+      ],
+    }))!;
+    expect(r.passed).toBe(5);
+    expect(r.failed).toBe(1);
+    expect(r.skipped).toBe(1);
+    expect(r.durationMs).toBe(1500);
+    expect(r.failures[0]).toEqual({ name: "suma", file: "/p/src/a.test.ts", line: 12, message: "AssertionError: expected 3 to be 2" });
+    expect(r.failures[1]).toMatchObject({ name: "b.test.ts", line: 1, message: "Error: Cannot find module './x'" });
+    expect(r.failedFiles).toEqual(["/p/src/a.test.ts", "/p/src/b.test.ts"]);
+    expect(parseJestJson("no es json")).toBeNull();
+  });
+
+  it("lee el JUnit de pytest", () => {
+    const xml = `<?xml version="1.0"?><testsuites><testsuite name="pytest" errors="0" failures="1" skipped="1" tests="3" time="0.42">
+      <testcase classname="tests.test_api" name="test_ok" file="tests/test_api.py" line="3" time="0.01" />
+      <testcase classname="tests.test_api" name="test_suma" file="tests/test_api.py" line="10" time="0.02"><failure message="assert 3 == 2&#10; +  where 3 = suma(1, 2)">def test_suma(): ...</failure></testcase>
+      <testcase classname="tests.test_api" name="test_luego" file="tests/test_api.py" line="20"><skipped type="pytest.skip" message="luego" /></testcase>
+    </testsuite></testsuites>`;
+    const r = parseJunitXml(xml, "/srv/api")!;
+    expect(r).toMatchObject({ passed: 1, failed: 1, skipped: 1, durationMs: 420, failedFiles: ["/srv/api/tests/test_api.py"] });
+    expect(r.failures[0]).toEqual({ name: "test_suma", file: "/srv/api/tests/test_api.py", line: 11, message: "assert 3 == 2" });
+  });
+});
+
+describe("correr archivos y dependencias", () => {
+  it("elige el comando según el tipo de archivo y el proyecto", () => {
+    const p = { root: "/p", node_pm: "npm", python_pm: null };
+    expect(runFileCommand("/p/src/main.py", p, false)).toBe("python3 src/main.py");
+    expect(runFileCommand("/p/src/main.py", { ...p, python_pm: "uv" }, true)).toBe("uv run python src/main.py");
+    expect(runFileCommand("/p/index.js", p, false)).toBe("node index.js");
+    expect(runFileCommand("/p/index.ts", p, false)).toBe("npx tsx index.ts");
+    expect(runFileCommand("/p/index.ts", { ...p, node_pm: "bun" }, false)).toBe("bun index.ts");
+    expect(runFileCommand("/p/mi script.sh", p, false)).toBe("bash 'mi script.sh'");
+    expect(runFileCommand("/p/README.md", p, false)).toBeNull();
+  });
+
+  it("revisa dependencias con el gestor del proyecto", () => {
+    expect(depCommands({ node_pm: "pnpm", python_pm: "uv", venv: ".venv", test_kind: null }).map((d) => d.command)).toEqual(["pnpm outdated", "pnpm audit", "uv pip list --outdated", "uvx pip-audit"]);
+    expect(depCommands({ node_pm: null, python_pm: null, venv: null, test_kind: null })).toEqual([]);
+  });
+});
