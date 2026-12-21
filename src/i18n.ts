@@ -431,6 +431,8 @@ export const EN: Record<string, string> = {
   "Modo zen (solo la terminal)": "Zen mode (terminal only)",
   "Exportar diagnóstico": "Export diagnostics",
   "Buscar actualizaciones": "Check for updates",
+  "Instalar sola la versión nueva al abrir la app": "Install new versions automatically when the app opens",
+  "Instalando la versión {v}… Terminal Morph se reiniciará sola": "Installing version {v}… Terminal Morph will restart by itself",
   "Perfil de rendimiento: {mode}": "Performance profile: {mode}",
   "Guardar diagnóstico": "Save diagnostics",
   "Diagnóstico guardado y copiado": "Diagnostics saved and copied",

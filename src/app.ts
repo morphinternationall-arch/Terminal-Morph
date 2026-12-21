@@ -138,7 +138,7 @@ export class App {
     this.startMetrics();
     window.setTimeout(() => void this.portTick(), 800);
     void tools.homeDir().then((h) => (this.home = h)).catch(() => {});
-    window.setTimeout(() => void this.checkUpdates(), 5000);
+    window.setTimeout(() => void this.checkUpdates(false, true), 3000);
     window.setInterval(() => void this.checkUpdates(), 24 * 3600 * 1000);
     window.addEventListener("morph:diagnostics", () => void this.exportDiagnostics());
     window.addEventListener("morph:check-updates", () => void this.checkUpdates(true));
@@ -1567,7 +1567,7 @@ export class App {
   }
 
   /** Busca una versión nueva (al abrir, cada 24 h y desde Ajustes): en los Releases de GitHub o en el canal propio. */
-  async checkUpdates(manual = false): Promise<void> {
+  async checkUpdates(manual = false, atLaunch = false): Promise<void> {
     if (updates.get().checking) return;
     const url = this.store.get().updateUrl || GITHUB_RELEASES;
     updates.set({ checking: true, error: "" });
@@ -1579,9 +1579,28 @@ export class App {
       const prev = updates.get().info;
       updates.set({ current, info: fresh, checkedAt: Date.now(), checking: false, ...(prev?.version !== fresh?.version ? { downloaded: "" } : {}) });
       if (manual) this.flashStatus(fresh ? t("Hay una versión nueva: {v}", { v: fresh.version }) : t("Ya tienes la última versión ({v})", { v: current }));
+      if (fresh && atLaunch && this.store.get().autoUpdate) await this.autoInstall();
     } catch (e) {
       updates.set({ checking: false, error: String(e) });
       if (manual) this.flashStatus(t("No se pudo revisar: {e}", { e: String(e) }));
+    }
+  }
+
+  /**
+   * Al abrir la app: instala sola la versión nueva y la vuelve a abrir (las
+   * pestañas se restauran). No lo hace si algo está corriendo en una pestaña;
+   * si no se puede (sin permiso, otro sistema), queda el botón de Ajustes.
+   */
+  private async autoInstall(): Promise<void> {
+    const u = updates.get();
+    if (!u.info || u.downloading || !installerName(u.info.url)) return;
+    if (this.allPanes().some((p) => p.running)) return;
+    updates.set({ downloading: true, error: "" });
+    this.flashStatus(t("Instalando la versión {v}… Terminal Morph se reiniciará sola", { v: u.info.version }));
+    try {
+      await tools.applyUpdate(u.info.url);
+    } catch (e) {
+      updates.set({ downloading: false, error: String(e) });
     }
   }
 

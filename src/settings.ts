@@ -47,6 +47,8 @@ export interface Settings {
   perfMode: PerfMode;
   /** Manifiesto JSON (https) donde buscar versiones nuevas; vacío = no buscar. */
   updateUrl: string;
+  /** Instalar sola la versión nueva al abrir la app. */
+  autoUpdate: boolean;
 }
 
 export type PerfMode = "auto" | "normal" | "ahorro";
@@ -81,6 +83,7 @@ export const DEFAULT_SETTINGS: Settings = {
   metrics: { cpu: true, gpu: true, ram: true, net: true },
   perfMode: "auto",
   updateUrl: "",
+  autoUpdate: true,
 };
 
 export const FONT_SIZE = { min: 9, max: 32 } as const;
@@ -132,6 +135,7 @@ export function sanitize(raw: unknown): Settings {
   }
   if (r.perfMode === "auto" || r.perfMode === "normal" || r.perfMode === "ahorro") s.perfMode = r.perfMode;
   if (typeof r.updateUrl === "string" && (r.updateUrl === "" || /^https:\/\/\S+$/.test(r.updateUrl.trim()))) s.updateUrl = r.updateUrl.trim().slice(0, 300);
+  if (typeof r.autoUpdate === "boolean") s.autoUpdate = r.autoUpdate;
   if (typeof r.scrollback === "number" && Number.isFinite(r.scrollback)) s.scrollback = clamp(Math.round(r.scrollback), 1000, 100000);
   return s;
 }

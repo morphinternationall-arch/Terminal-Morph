@@ -215,6 +215,7 @@ export class SettingsPanel {
         ${status}
         ${u.error ? `<p class="upd-err">${attr(u.error)}</p>` : ""}
         <div class="checks inline"><button type="button" class="rv-btn" data-act="updates" ${u.checking ? "disabled" : ""}>${t("Buscar actualizaciones")}</button></div>
+        <label class="check"><input name="autoUpdate" type="checkbox" ${s.autoUpdate ? "checked" : ""}> ${t("Instalar sola la versión nueva al abrir la app")}</label>
         <p class="hint">${t("Se revisa sola al abrir la app y una vez al día, en los Releases de GitHub del proyecto.")}</p>
       </section>
       <section class="grid2">
@@ -328,6 +329,7 @@ export class SettingsPanel {
       else el.setCustomValidity(t("Debe empezar con https://"));
       el.reportValidity();
     });
+    on<HTMLInputElement>("autoUpdate", "change", (el) => this.store.update({ autoUpdate: el.checked }));
     f.querySelector('[data-act="updates"]')?.addEventListener("click", () => window.dispatchEvent(new Event("morph:check-updates")));
     f.querySelector('[data-act="install"]')?.addEventListener("click", () => window.dispatchEvent(new Event("morph:install-update")));
     f.querySelector('[data-act="release-page"]')?.addEventListener("click", () => {

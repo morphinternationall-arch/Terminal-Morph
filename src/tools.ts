@@ -139,6 +139,8 @@ export const tools = {
   /** Descarga el instalador a Descargas y lo abre; devuelve dónde quedó. */
   downloadUpdate: (url: string): Promise<string> =>
     isTauri() ? invoke("download_update", { url }) : new Promise((r) => setTimeout(() => r("~/Downloads/" + (url.split("/").pop() ?? "instalador")), 800)),
+  /** Baja e instala la versión nueva; la app se cierra y vuelve a abrir sola. */
+  applyUpdate: (url: string): Promise<void> => (isTauri() ? invoke("apply_update", { url }) : Promise.reject(new Error("solo en la app"))),
   openExternal: (url: string): Promise<void> => (isTauri() ? invoke("open_external", { url }) : Promise.resolve(void window.open(url, "_blank"))),
   async pickFolder(): Promise<string | null> {
     if (!isTauri()) return "/demo";
