@@ -86,13 +86,15 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 | ⌘S / ⌘W / Esc | En el editor: guardar / cerrar archivo / volver a la terminal |
 | ⌘, | Ajustes |
 
-## Instalar en tu Mac
+## Instalar
 
 ### Opción A: descargar la app compilada
 
-1. En GitHub, abre la pestaña **Actions**, entra a la última ejecución verde de **CI** y descarga **Terminal-Morph-macOS** (viene en un .zip con el .dmg). En Windows descarga **Terminal-Morph-Windows** y ejecuta el instalador.
-2. Abre el .dmg y arrastra **Terminal Morph** a Aplicaciones.
-3. Si la compilación se hizo con tu certificado de Apple (ver "Firma de Apple"), se abre sin avisos. Si no, la primera vez macOS la bloquea; en la Terminal de siempre ejecuta `xattr -cr "/Applications/Terminal Morph.app"` y ábrela normalmente.
+1. En GitHub abre **Releases** y, en la versión más reciente, descarga el `.dmg` (Mac) o el `.exe` (Windows).
+2. **Mac**: abre el .dmg y arrastra **Terminal Morph** a Aplicaciones.
+3. **Windows**: el instalador no está firmado, así que Windows lo bloquea. Antes de abrirlo, haz clic derecho en el `.exe` › **Propiedades**, marca la casilla **Desbloquear** (abajo, en "Seguridad") y presiona **Aceptar**. Luego ábrelo normalmente. Si aun así aparece "Windows protegió su PC", elige **Más información › Ejecutar de todas formas**.
+
+Desde la v0.4.1 la app se actualiza sola al abrirla cuando hay una versión nueva (se puede apagar en Ajustes › Actualizaciones).
 
 ### Opción B: compilar en tu Mac
 
@@ -120,26 +122,6 @@ Qué necesita cada máquina antes de la primera compilación:
 - **Windows**: [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) con "Desarrollo para el escritorio con C++". Node, Rust y WebView2 (ya viene en Windows 10 y 11) se resuelven solos.
 
 Si una de las dos está apagada, su trabajo espera en cola hasta que se encienda. Para una corrida puntual en las máquinas de GitHub (que sí gasta minutos): **Actions › CI › Run workflow** y elige `runner = github`.
-
-## Firma de Apple
-
-Para que macOS abra la app sin advertencias, el CI la firma con tu certificado **Developer ID Application** y la notariza con Apple. Se configura una vez, con 6 secretos en **Settings › Secrets and variables › Actions** del repositorio:
-
-| Secreto | Qué es |
-|---|---|
-| `APPLE_CERTIFICATE` | Tu certificado .p12 en base64: `base64 -i certificado.p12 \| pbcopy` |
-| `APPLE_CERTIFICATE_PASSWORD` | La contraseña con la que exportaste el .p12 |
-| `APPLE_SIGNING_IDENTITY` | El nombre completo, por ejemplo `Developer ID Application: Tu Nombre (ABCDE12345)`. Lo ves con `security find-identity -v -p codesigning` |
-| `APPLE_API_ISSUER` | Issuer ID de App Store Connect |
-| `APPLE_API_KEY` | Key ID de la llave de App Store Connect |
-| `APPLE_API_KEY_P8` | El contenido completo del archivo `AuthKey_XXXX.p8` |
-
-Cómo obtenerlos:
-
-1. **Certificado**: en Xcode › Settings › Accounts › Manage Certificates › **+** › *Developer ID Application* (lo crea el titular de la cuenta). Luego en Acceso a Llaveros, clic derecho sobre él › Exportar como .p12 con contraseña.
-2. **Llave de API**: en [App Store Connect](https://appstoreconnect.apple.com/access/integrations/api) › Users and Access › Integrations › App Store Connect API › **+** (rol Developer). Descarga el .p8 (solo se puede una vez) y anota Key ID e Issuer ID.
-
-Si faltan los secretos, la app se compila igual pero sin firmar.
 
 ## Estructura
 
