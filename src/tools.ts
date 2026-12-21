@@ -160,8 +160,8 @@ export function parseOsc7(data: string): string | null {
   } catch {
     /* ruta con % sin codificar: se usa tal cual */
   }
-  // Windows: /C:/Users/... → C:/Users/...
-  if (/^\/[A-Za-z]:\//.test(path)) path = path.slice(1);
+  // Windows: /C:/Users/... → C:/Users/... (cmd manda C:\Users\...)
+  if (/^\/[A-Za-z]:([\\/]|$)/.test(path)) path = path.slice(1).replace(/\\/g, "/");
   // Carpeta de red (UNC) desde PowerShell: ///srv/share → //srv/share
   else if (path.startsWith("///")) path = path.slice(1);
   return path;

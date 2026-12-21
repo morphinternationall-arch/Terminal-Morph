@@ -12,6 +12,9 @@ const ZSH_FILES: [(&str, &str); 4] = [
     (".zshrc", include_str!("../shell/zsh/.zshrc")),
     (".zlogin", include_str!("../shell/zsh/.zlogin")),
 ];
+/// Prompt de cmd: OSC 7 con la carpeta ($P) terminado en ESC \\, y luego el
+/// prompt de siempre (C:\\carpeta>).
+const CMD_PROMPT: &str = "$E]7;file://localhost/$P$E\\$P$G";
 const BASH_RC: &str = include_str!("../shell/morph.bash");
 
 /// Integración para PowerShell: avisa la carpeta actual (OSC 7) en cada
@@ -108,6 +111,7 @@ pub enum ShellKind {
     Zsh,
     Bash,
     PowerShell,
+    Cmd,
     Other,
 }
 
@@ -121,6 +125,7 @@ pub fn kind_of(shell: &str) -> ShellKind {
         "zsh" => ShellKind::Zsh,
         "bash" => ShellKind::Bash,
         "powershell" | "pwsh" => ShellKind::PowerShell,
+        "cmd" => ShellKind::Cmd,
         _ => ShellKind::Other,
     }
 }
@@ -174,6 +179,14 @@ pub fn build_command(shell: &str, style: &InputStyle, data_dir: Option<PathBuf>)
             let setup = pwsh_setup(style);
             cmd.args(["-NoLogo", "-NoExit", "-Command", &setup]);
         }
+        // cmd no tiene ganchos antes/después de cada comando: solo avisa la
+        // carpeta (OSC 7) desde el prompt, así la pestaña es una terminal normal
+        // (sin vista de chat) que sí sabe dónde está. Se respeta un PROMPT propio.
+        (ShellKind::Cmd, _) => {
+            if std::env::var_os("PROMPT").is_none() {
+                cmd.env("PROMPT", CMD_PROMPT);
+            }
+        }
         // Shell de login (-l): las apps abiertas desde Finder no heredan el
         // PATH de la terminal, así que el shell lo carga de tus archivos.
         // En Windows (WSL, cmd, nu) no: `wsl.exe -l` lista las distros y sale.
@@ -195,6 +208,8 @@ mod tests {
         assert_eq!(kind_of("/opt/homebrew/bin/bash"), ShellKind::Bash);
         assert_eq!(kind_of("powershell.exe"), ShellKind::PowerShell);
         assert_eq!(kind_of("/usr/local/bin/fish"), ShellKind::Other);
+        assert_eq!(kind_of("cmd.exe"), ShellKind::Cmd);
+        assert_eq!(CMD_PROMPT, "$E]7;file://localhost/$P$E\\$P$G");
     }
 
     #[test]
