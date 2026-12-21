@@ -19,7 +19,7 @@ import { deserialize, namedWorkspaces, serialize, workspaceStore, type NamedWork
 import { ArchiveStore } from "./archive";
 import { setLang, t } from "./i18n";
 import { Sidebar } from "./sidebar";
-import { envBadge } from "./devtools";
+import { dev, envBadge, parseJestJson, parseJunitXml, runFileCommand, testCommand, type ProjectInfo } from "./devtools";
 import { baseName, formatMetrics, localUrl, shellQuote, tools, type Listener, type Metrics } from "./tools";
 import { applyUiTheme, resolveTheme } from "./themes";
 import { invoke } from "@tauri-apps/api/core";
@@ -75,6 +75,12 @@ export class App {
     this.editor = new Editor(this.panesHost, {
       onChange: () => this.sidebar?.refreshEditor(),
       onHide: () => this.tab?.focused.focus(),
+      formatOnSave: () => this.store.get().formatOnSave,
+      runCommand: (path) => {
+        const p = this.sidebar?.currentProject();
+        return runFileCommand(path, p && isInside(path, p.root) ? p : null);
+      },
+      runFile: (path) => void this.runFile(path),
     });
     this.sidebar = new Sidebar({
       openTab: (cwd, input) => this.newTab(cwd, input),
@@ -94,6 +100,8 @@ export class App {
         this.sidebar.render();
       },
       openDockerLogs: (name) => this.openDockerLogsFor(name),
+      runTests: (p, only) => void this.runTests(p, only),
+      openFileAt: (path, line) => void this.editor.open(path, line),
     });
     this.logs = new LogViewer(this.panesHost, () => this.tab?.focused.focus());
     this.review = new Review(this.panesHost, {
@@ -327,7 +335,11 @@ export class App {
         if (p === this.tab?.focused) this.sidebar.setShellEnv(p.env);
       },
       onExit: (p) => this.closePane(p),
-      onRecord: (_p, r) => this.history.add(r),
+      onRecord: (p, r) => {
+        this.history.add(r);
+        const run = this.testRuns.get(p);
+        if (run && r.command.includes(run.marker)) void this.finishTests(p, run);
+      },
       commands: () => this.history.list().map((r) => r.command),
     });
     pane.shell = shell ?? "";
@@ -382,6 +394,78 @@ export class App {
       this.sidebar.render();
       this.refreshChangeCounts();
     }
+  }
+
+  // ---------- Pruebas y correr archivos ----------
+
+  /** Pestañas donde corren pruebas: el proyecto y el archivo del resultado. */
+  private testRuns = new Map<Pane, { root: string; kind: string; out: string; marker: string }>();
+
+  private async runTests(p: ProjectInfo, onlyFailed: boolean): Promise<void> {
+    const prev = this.testState.get(p.root);
+    const failed = onlyFailed ? (prev?.results?.failedFiles ?? []) : [];
+    const ext = p.test_kind === "pytest" ? "xml" : "json";
+    const name = `pruebas-${p.root.replace(/[^A-Za-z0-9]+/g, "-").slice(-40)}.${ext}`;
+    let out: string;
+    try {
+      out = await dev.tempResultPath(name);
+    } catch (e) {
+      this.setTestState(p.root, { running: false, results: prev?.results ?? null, error: String(e), finishedAt: null });
+      return;
+    }
+    const cmd = testCommand(p, out, failed);
+    if (!cmd) return;
+    this.setTestState(p.root, { running: true, results: prev?.results ?? null, error: null, finishedAt: null });
+    // Se reusa la pestaña de pruebas del proyecto si sigue abierta y libre.
+    let pane = [...this.testRuns.entries()].find(([pn, r]) => r.root === p.root && this.allPanes().includes(pn) && !pn.running)?.[0];
+    const marker = baseName(out);
+    if (pane) {
+      this.testRuns.set(pane, { root: p.root, kind: p.test_kind!, out, marker });
+      const i = this.tabs.findIndex((tb) => leaves(tb.root).includes(pane!));
+      if (i >= 0) this.activate(i);
+      pane.input(cmd + "\r");
+    } else {
+      pane = this.newTab(p.root, cmd + "\r");
+      this.testRuns.set(pane, { root: p.root, kind: p.test_kind!, out, marker });
+      const tab = this.tabs.find((tb) => tb.focused === pane);
+      if (tab) {
+        tab.name = t("Pruebas · {name}", { name: p.name });
+        this.renderTabs();
+      }
+    }
+  }
+
+  private testState = new Map<string, import("./sidebar").TestState>();
+
+  private setTestState(root: string, st: import("./sidebar").TestState): void {
+    this.testState.set(root, st);
+    this.sidebar.setTests(root, st);
+  }
+
+  /** Terminó la corrida: leer el resultado y mostrarlo en el panel lateral. */
+  private async finishTests(_p: Pane, run: { root: string; kind: string; out: string }): Promise<void> {
+    const prev = this.testState.get(run.root);
+    let results = null;
+    let error: string | null = null;
+    try {
+      const text = await dev.readResult(run.out);
+      results = run.kind === "pytest" ? parseJunitXml(text, run.root) : parseJestJson(text);
+      if (!results) error = t("No se pudo leer el resultado de las pruebas.");
+    } catch {
+      error = t("Las pruebas no dejaron resultado (¿falló el comando?). Mira la pestaña de pruebas.");
+    }
+    this.setTestState(run.root, { running: false, results: results ?? prev?.results ?? null, error, finishedAt: Date.now() });
+    if (results) this.flashStatus(results.failed ? t("Pruebas: {n} fallaron", { n: results.failed }) : t("Pruebas: todas pasaron ({n})", { n: results.passed }));
+  }
+
+  /** ▶ del editor: corre el archivo en una pestaña nueva desde la carpeta de su proyecto. */
+  private async runFile(path: string): Promise<void> {
+    const dir = path.replace(/[\\/][^\\/]*$/, "") || "/";
+    const p = await dev.projectScan(dir);
+    const cmd = runFileCommand(path, p ?? { root: dir, node_pm: null, python_pm: null });
+    if (!cmd) return;
+    this.editor.hide();
+    this.newTab(p?.root ?? dir, cmd + "\r");
   }
 
   // ---------- Sesiones de IA ----------
@@ -1236,6 +1320,10 @@ export class App {
     act("ia", t("Modo IA del panel"), () => this.sidebar.showMode("ia"), `${m}I`, "ai");
     act("settings", t("Ajustes"), () => this.settingsPanel.open(), `${m},`, "settings");
     act("snippet-new", t("Nuevo snippet…"), () => this.snippetForm(), undefined, "snippet");
+    act("repl-py", t("Consola de Python"), () => void this.newTab(this.tab?.focused.cwd ?? undefined, (isMac || !/Windows/i.test(navigator.userAgent) ? "python3" : "python") + "\r"), undefined, "python repl console");
+    act("repl-node", t("Consola de Node"), () => void this.newTab(this.tab?.focused.cwd ?? undefined, "node\r"), undefined, "node javascript repl console");
+    const proj = this.sidebar.currentProject();
+    if (proj?.test_kind) act("tests", t("Correr las pruebas ({tool})", { tool: proj.test_kind }), () => void this.runTests(proj, false), undefined, "test tests pruebas vitest jest pytest");
     act("ws-save", t("Guardar espacio de trabajo…"), () => this.workspaceForm(), undefined, "workspace");
     act("history-clear", t("Borrar el historial de comandos"), () => this.history.clear(), undefined, "history");
     act("zen", t("Modo zen (solo la terminal)"), () => this.toggleZen(), isMac ? "⌘⇧↵" : "Ctrl+Shift+Enter", "focus zen");

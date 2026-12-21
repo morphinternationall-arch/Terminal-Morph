@@ -26,6 +26,8 @@ export interface Settings {
   chatView: boolean;
   /** Activa solo el venv de Python y la versión de Node (.nvmrc) al entrar a un proyecto. */
   autoEnv: boolean;
+  /** Formatear con el formateador del proyecto al guardar en el editor. */
+  formatOnSave: boolean;
   language: Lang;
   customThemes: CustomTheme[];
   /** Opacidad del fondo (solo macOS), 0.5–1. */
@@ -69,6 +71,7 @@ export const DEFAULT_SETTINGS: Settings = {
   inputColor: "magenta",
   chatView: false,
   autoEnv: true,
+  formatOnSave: true,
   language: detectLang(),
   customThemes: [],
   opacity: 1,
@@ -118,6 +121,7 @@ export function sanitize(raw: unknown): Settings {
   if (INPUT_COLORS.includes(r.inputColor as InputColor)) s.inputColor = r.inputColor as InputColor;
   if (typeof r.chatView === "boolean") s.chatView = r.chatView;
   if (typeof r.autoEnv === "boolean") s.autoEnv = r.autoEnv;
+  if (typeof r.formatOnSave === "boolean") s.formatOnSave = r.formatOnSave;
   const num = (v: unknown, lo: number, hi: number, step: number, f: number) =>
     typeof v === "number" && Number.isFinite(v) ? clamp(Math.round(v / step) * step, lo, hi) : f;
   s.opacity = num(r.opacity, 0.5, 1, 0.05, s.opacity);

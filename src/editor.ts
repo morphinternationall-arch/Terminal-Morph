@@ -6,6 +6,7 @@ import type { EditorState } from "@codemirror/state";
 import { t } from "./i18n";
 import type { EditorView } from "@codemirror/view";
 import { baseName, tools } from "./tools";
+import { dev } from "./devtools";
 
 type CM = typeof import("./editor-cm");
 
@@ -21,6 +22,11 @@ export interface EditorHost {
   onChange(): void;
   /** El editor se ocultó: devolver el foco a la terminal. */
   onHide(): void;
+  /** Formatear con el formateador del proyecto (Prettier, Biome, Ruff…) al guardar. */
+  formatOnSave?(): boolean;
+  /** Correr el archivo (▶): null si no se sabe cómo. */
+  runCommand?(path: string): string | null;
+  runFile?(path: string): void;
 }
 
 export class Editor {
@@ -98,15 +104,44 @@ export class Editor {
   async save(): Promise<void> {
     const f = this.current;
     if (!f || !this.view) return;
-    const text = this.view.state.doc.toString();
+    let text = this.view.state.doc.toString();
+    let note = t("Guardado");
+    let fmtError = "";
+    if (this.host.formatOnSave?.()) {
+      try {
+        const out = await dev.formatText(f.path, text);
+        // Si se escribió mientras se formateaba, no se pisa lo nuevo.
+        if (out !== null && this.current === f && this.view.state.doc.toString() === text) {
+          if (out !== text) {
+            this.replaceAll(out);
+            note = t("Formateado y guardado");
+          }
+          text = out;
+        }
+      } catch (e) {
+        fmtError = t("Guardado sin formatear: {e}", { e: String(e) });
+      }
+    }
     try {
       await tools.writeFile(f.path, text);
       f.saved = text;
-      this.flash(t("Guardado"));
+      this.flash(fmtError || note, !!fmtError);
     } catch (e) {
       this.flash(String(e), true);
     }
     this.renderBar();
+  }
+
+  /** Cambia todo el texto conservando la posición del cursor (más o menos). */
+  private replaceAll(text: string): void {
+    const v = this.view!;
+    const head = v.state.selection.main.head;
+    const line = v.state.doc.lineAt(head);
+    const col = head - line.from;
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } });
+    const doc = v.state.doc;
+    const l = doc.line(Math.min(line.number, doc.lines));
+    v.dispatch({ selection: { anchor: Math.min(l.from + col, l.to) } });
   }
 
   /** Cierra el archivo visible; si tiene cambios, pide confirmar con un segundo intento. */
@@ -201,6 +236,19 @@ export class Editor {
     save.title = t("Guardar (⌘S)");
     save.disabled = !this.current || !this.isDirty(this.current);
     save.addEventListener("click", () => void this.save());
+    const runCmd = this.current ? this.host.runCommand?.(this.current.path) : null;
+    let run: HTMLButtonElement | null = null;
+    if (runCmd && this.current) {
+      const path = this.current.path;
+      run = document.createElement("button");
+      run.className = "ed-btn";
+      run.textContent = "▶ " + t("Correr");
+      run.title = t("Guardar y correr en una pestaña nueva: {cmd}", { cmd: runCmd });
+      run.addEventListener("click", async () => {
+        if (this.current && this.isDirty(this.current)) await this.save();
+        this.host.runFile?.(path);
+      });
+    }
     const back = document.createElement("button");
     back.className = "ed-btn";
     back.textContent = t("Volver a la terminal");
@@ -208,7 +256,7 @@ export class Editor {
     back.addEventListener("click", () => this.hide());
     const spacer = document.createElement("div");
     spacer.className = "spacer";
-    this.bar.replaceChildren(...tabs, spacer, this.msg, save, back);
+    this.bar.replaceChildren(...tabs, spacer, this.msg, ...(run ? [run] : []), save, back);
     this.host.onChange();
   }
 }

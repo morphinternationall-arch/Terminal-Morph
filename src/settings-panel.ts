@@ -161,6 +161,7 @@ export class SettingsPanel {
         <h3>${t("Proyectos de Python y Node")}</h3>
         <label class="check"><input name="autoEnv" type="checkbox" ${s.autoEnv ? "checked" : ""}> ${t("Activar solo el entorno del proyecto al entrar a su carpeta (.venv de Python y versión de Node de .nvmrc)")}</label>
         <p class="hint">${t("Funciona con zsh, bash y PowerShell. Para Node usa fnm o nvm si los tienes. Se aplica a los paneles nuevos.")}</p>
+        <label class="check"><input name="formatOnSave" type="checkbox" ${s.formatOnSave ? "checked" : ""}> ${t("Formatear al guardar en el editor (Prettier, Biome, Ruff o Black, si el proyecto los usa)")}</label>
       </section>`;
   }
 
@@ -321,6 +322,7 @@ export class SettingsPanel {
     on<HTMLSelectElement>("inputColor", "change", (el) => this.store.update({ inputColor: el.value as InputColor }));
     on<HTMLInputElement>("chat", "change", (el) => this.store.update({ chatView: el.checked }));
     on<HTMLInputElement>("autoEnv", "change", (el) => this.store.update({ autoEnv: el.checked }));
+    on<HTMLInputElement>("formatOnSave", "change", (el) => this.store.update({ formatOnSave: el.checked }));
 
     // Terminal
     on<HTMLSelectElement>("lang", "change", (el) => {
