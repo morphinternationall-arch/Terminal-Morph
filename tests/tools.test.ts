@@ -5,6 +5,9 @@ describe("utilidades del panel lateral", () => {
   it("lee la carpeta actual que manda el shell", () => {
     expect(parseOsc7("file://mac.local/Users/ana/mi%20proyecto")).toBe("/Users/ana/mi proyecto");
     expect(parseOsc7("file://mac/Users/ana/100%")).toBe("/Users/ana/100%");
+    // cmd manda la carpeta con barras invertidas.
+    expect(parseOsc7("file://localhost/C:\\Users\\ana")).toBe("C:/Users/ana");
+    expect(parseOsc7("file://localhost/C:\\")).toBe("C:/");
     expect(parseOsc7("file://localhost/C:/Users/ana")).toBe("C:/Users/ana");
     expect(parseOsc7("basura")).toBeNull();
   });

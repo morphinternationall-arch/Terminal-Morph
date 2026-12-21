@@ -36,6 +36,8 @@ interface Tab {
   name?: string;
   /** Oculta: fuera de la barra de pestañas, pero sus procesos siguen corriendo. */
   stashed?: boolean;
+  /** Shell propio de la pestaña (p. ej. cmd); sin valor = el de Ajustes. */
+  shell?: string;
 }
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform) || navigator.userAgent.includes("Mac OS");
@@ -138,7 +140,7 @@ export class App {
     this.startMetrics();
     window.setTimeout(() => void this.portTick(), 800);
     void tools.homeDir().then((h) => (this.home = h)).catch(() => {});
-    window.setTimeout(() => void this.checkUpdates(), 5000);
+    window.setTimeout(() => void this.checkUpdates(false, true), 3000);
     window.setInterval(() => void this.checkUpdates(), 24 * 3600 * 1000);
     window.addEventListener("morph:diagnostics", () => void this.exportDiagnostics());
     window.addEventListener("morph:check-updates", () => void this.checkUpdates(true));
@@ -172,7 +174,14 @@ export class App {
       this.renderStatus();
     });
 
-    document.getElementById("new-tab")!.addEventListener("click", () => this.newTab());
+    const plus = document.getElementById("new-tab")!;
+    plus.addEventListener("click", () => this.newTab());
+    // Clic derecho en "+": elegir con qué shell abrir la pestaña (cmd, PowerShell, WSL…).
+    plus.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      this.chooseShellTab();
+    });
+    void tools.detectShells().then((l) => (this.shellList = l)).catch(() => {});
     // Doble clic en una pestaña: renombrarla. (Se detecta a mano porque el
     // primer clic vuelve a dibujar las pestañas y el navegador pierde el dblclick.)
     let last = { id: -1, at: 0 };
@@ -209,7 +218,7 @@ export class App {
       el?.setAttribute("title", title);
     };
     set("toggle-sidebar", t("Mostrar u ocultar el panel lateral"), t("Panel lateral (⌘B)"));
-    set("new-tab", t("Nueva pestaña"), t("Nueva pestaña (⌘T)"));
+    set("new-tab", t("Nueva pestaña"), t("Nueva pestaña (⌘T) · clic derecho: elegir shell (cmd, PowerShell…)"));
     set("open-settings", t("Ajustes"), t("Ajustes (⌘,)"));
     document.getElementById("tabs")?.setAttribute("aria-label", t("Pestañas"));
     document.getElementById("sidebar")?.setAttribute("aria-label", t("Panel lateral"));
@@ -275,7 +284,7 @@ export class App {
     const session = saved.sessionId ? this.sessions.find((x) => x.id === saved.sessionId) : undefined;
     const starts: { pane: Pane; cwd: string | null; input?: string }[] = [];
     const root = deserialize(saved.root, (cwd, i) => {
-      const pane = this.createPane();
+      const pane = this.createPane(saved.shell);
       // Una sesión de IA retoma su conversación en el primer panel.
       const input = session && i === 0 ? agentCommand(session, "", session.agent !== "otro") + "\r" : undefined;
       starts.push({ pane, cwd: session && i === 0 ? session.cwd : cwd, input });
@@ -285,7 +294,7 @@ export class App {
     const el = document.createElement("div");
     el.className = "tab-content hidden";
     this.panesHost.appendChild(el);
-    const tab: Tab = { id: this.nextTabId++, root, focused: panes[Math.min(saved.focus, panes.length - 1)] ?? panes[0], el, sessionId: session?.id, name: saved.name, stashed: saved.stashed };
+    const tab: Tab = { id: this.nextTabId++, root, focused: panes[Math.min(saved.focus, panes.length - 1)] ?? panes[0], el, sessionId: session?.id, name: saved.name, stashed: saved.stashed, shell: saved.shell };
     this.tabs.push(tab);
     this.renderLayout(tab);
     // Las pestañas restauradas empiezan ocultas: sin WebGL hasta que se muestren.
@@ -303,8 +312,8 @@ export class App {
     return this.tabs[this.active];
   }
 
-  private createPane(): Pane {
-    return new Pane(this.store.get(), {
+  private createPane(shell?: string): Pane {
+    const pane = new Pane(this.store.get(), {
       onFocus: (p) => this.setFocus(p),
       onCwd: (p) => {
         if (p === this.tab?.focused) this.sidebar.setCwd(p.cwd);
@@ -315,14 +324,25 @@ export class App {
       onRecord: (_p, r) => this.history.add(r),
       commands: () => this.history.list().map((r) => r.command),
     });
+    pane.shell = shell ?? "";
+    return pane;
   }
 
-  newTab(cwd?: string, input?: string): Pane {
-    const pane = this.createPane();
+  /** Shells instalados (para "Nueva pestaña con…"). */
+  private shellList: { name: string; path: string }[] = [];
+
+  /** Lista de shells instalados para abrir una pestaña con uno de ellos. */
+  chooseShellTab(): void {
+    const cwd = this.tab?.focused.cwd ?? undefined;
+    this.palette.open(() => this.shellList.map((sh) => ({ id: "sh:" + sh.path, category: t("Nueva pestaña con…"), title: sh.name, subtitle: sh.path, run: () => void this.newTab(cwd, undefined, sh.path) })));
+  }
+
+  newTab(cwd?: string, input?: string, shell?: string): Pane {
+    const pane = this.createPane(shell);
     const el = document.createElement("div");
     el.className = "tab-content";
     this.panesHost.appendChild(el);
-    const tab: Tab = { id: this.nextTabId++, root: leaf(pane), focused: pane, el };
+    const tab: Tab = { id: this.nextTabId++, root: leaf(pane), focused: pane, el, shell: shell || undefined };
     this.tabs.push(tab);
     this.activate(this.tabs.length - 1);
     void pane.start(cwd, input).then(() => pane.focus());
@@ -627,7 +647,7 @@ export class App {
       this.flashStatus(blocked === "max" ? t("Máximo {n} paneles por pestaña", { n: MAX_PANES }) : t("No cabe otro panel aquí: agranda la ventana o abre otra pestaña"));
       return;
     }
-    const pane = this.createPane();
+    const pane = this.createPane(tab.shell); // mismo shell que la pestaña
     const cwd = tab.focused.cwd ?? undefined; // el panel nuevo abre en la misma carpeta
     tab.root = splitPane(tab.root, tab.focused, pane, dir);
     tab.focused = pane;
@@ -825,6 +845,7 @@ export class App {
       sessionId: tab.sessionId,
       name: tab.name,
       stashed: tab.stashed || undefined,
+      shell: tab.shell || undefined,
     };
   }
 
@@ -1184,6 +1205,9 @@ export class App {
     const act = (id: string, title: string, run: () => void, shortcut?: string, keywords?: string) =>
       items.push({ id: "a:" + id, category: t("Acción"), title, shortcut, keywords, boost: 1, run });
     act("new-tab", t("Nueva pestaña"), () => void this.newTab(this.tab?.focused.cwd ?? undefined), `${m}T`, "new tab");
+    for (const sh of this.shellList) {
+      items.push({ id: "sh:" + sh.path, category: t("Acción"), title: t("Nueva pestaña con {name}", { name: sh.name }), subtitle: sh.path, keywords: "new tab shell cmd powershell bash wsl", run: () => void this.newTab(this.tab?.focused.cwd ?? undefined, undefined, sh.path) });
+    }
     act("split", t("Dividir el panel"), () => this.split("row"), `${m}D`, "split");
     act("stash", t("Ocultar esta pestaña"), () => this.stashTab(this.active), `${m}⇧H`.replace("Shift+⇧", "Shift+"), "hide");
     act("archive", t("Archivar esta pestaña"), () => this.archiveTab(this.active), `${m}⇧A`.replace("Shift+⇧", "Shift+"), "archive");
@@ -1567,7 +1591,7 @@ export class App {
   }
 
   /** Busca una versión nueva (al abrir, cada 24 h y desde Ajustes): en los Releases de GitHub o en el canal propio. */
-  async checkUpdates(manual = false): Promise<void> {
+  async checkUpdates(manual = false, atLaunch = false): Promise<void> {
     if (updates.get().checking) return;
     const url = this.store.get().updateUrl || GITHUB_RELEASES;
     updates.set({ checking: true, error: "" });
@@ -1579,9 +1603,28 @@ export class App {
       const prev = updates.get().info;
       updates.set({ current, info: fresh, checkedAt: Date.now(), checking: false, ...(prev?.version !== fresh?.version ? { downloaded: "" } : {}) });
       if (manual) this.flashStatus(fresh ? t("Hay una versión nueva: {v}", { v: fresh.version }) : t("Ya tienes la última versión ({v})", { v: current }));
+      if (fresh && atLaunch && this.store.get().autoUpdate) await this.autoInstall();
     } catch (e) {
       updates.set({ checking: false, error: String(e) });
       if (manual) this.flashStatus(t("No se pudo revisar: {e}", { e: String(e) }));
+    }
+  }
+
+  /**
+   * Al abrir la app: instala sola la versión nueva y la vuelve a abrir (las
+   * pestañas se restauran). No lo hace si algo está corriendo en una pestaña;
+   * si no se puede (sin permiso, otro sistema), queda el botón de Ajustes.
+   */
+  private async autoInstall(): Promise<void> {
+    const u = updates.get();
+    if (!u.info || u.downloading || !installerName(u.info.url)) return;
+    if (this.allPanes().some((p) => p.running)) return;
+    updates.set({ downloading: true, error: "" });
+    this.flashStatus(t("Instalando la versión {v}… Terminal Morph se reiniciará sola", { v: u.info.version }));
+    try {
+      await tools.applyUpdate(u.info.url);
+    } catch (e) {
+      updates.set({ downloading: false, error: String(e) });
     }
   }
 

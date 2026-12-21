@@ -185,27 +185,33 @@ fn installer_name(url: &str) -> Option<&str> {
     (ok(tag) && ok(name) && ["dmg", "exe", "msi", "appimage", "deb"].contains(&ext.as_str())).then_some(name)
 }
 
-/// Baja el instalador de una versión nueva a Descargas y lo abre (en Mac monta
-/// el .dmg; en Windows arranca el asistente). Devuelve dónde quedó.
-#[tauri::command(async)]
-pub fn download_update(url: String) -> Result<String, String> {
-    let name = installer_name(&url).ok_or("solo se descargan instaladores de los Releases de Terminal Morph")?;
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).ok_or("no se encontró la carpeta de inicio")?;
-    let dir = std::path::Path::new(&home).join("Downloads");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("no se pudo crear {}: {e}", dir.display()))?;
+/// Baja un instalador de los Releases del proyecto a `dir`. Devuelve su ruta.
+fn fetch_installer(url: &str, dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let name = installer_name(url).ok_or("solo se descargan instaladores de los Releases de Terminal Morph")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("no se pudo crear {}: {e}", dir.display()))?;
     let dest = dir.join(name);
     let part = dir.join(format!("{name}.part"));
     let o = crate::proc::quiet("curl")
         .args(["-fL", "--retry", "2", "--max-time", "900", "-o"])
         .arg(&part)
-        .arg(&url)
+        .arg(url)
         .output()
         .map_err(|e| format!("curl: {e}"))?;
     if !o.status.success() {
         let _ = std::fs::remove_file(&part);
         return Err(format!("no se pudo descargar: {}", String::from_utf8_lossy(&o.stderr).trim()));
     }
+    let _ = std::fs::remove_file(&dest);
     std::fs::rename(&part, &dest).map_err(|e| format!("no se pudo guardar {}: {e}", dest.display()))?;
+    Ok(dest)
+}
+
+/// Baja el instalador de una versión nueva a Descargas y lo abre (en Mac monta
+/// el .dmg; en Windows arranca el asistente). Devuelve dónde quedó.
+#[tauri::command(async)]
+pub fn download_update(url: String) -> Result<String, String> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).ok_or("no se encontró la carpeta de inicio")?;
+    let dest = fetch_installer(&url, &std::path::Path::new(&home).join("Downloads"))?;
     let r = if cfg!(target_os = "macos") {
         crate::proc::quiet("open").arg(&dest).spawn()
     } else if cfg!(windows) {
@@ -215,6 +221,100 @@ pub fn download_update(url: String) -> Result<String, String> {
     };
     r.map_err(|e| format!("se descargó en {}, pero no se pudo abrir: {e}", dest.display()))?;
     Ok(dest.to_string_lossy().into_owned())
+}
+
+/// Comillas simples para sh: 'a'\''b'.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Comillas simples para PowerShell: 'a''b'.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn ps_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// Carpeta .app que contiene al ejecutable (…/Terminal Morph.app/Contents/MacOS/x).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn app_bundle(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let b = exe.parent()?.parent()?.parent()?;
+    (b.extension().and_then(|e| e.to_str()) == Some("app")).then(|| b.to_path_buf())
+}
+
+/// Instala sola una versión nueva: la baja, prepara un ayudante que espera a
+/// que la app se cierre, la reemplaza y la vuelve a abrir, y cierra la app.
+/// Las pestañas se restauran al volver a abrir.
+#[tauri::command(async)]
+pub fn apply_update(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let work = std::env::temp_dir().join("terminal-morph-update");
+    let _ = std::fs::remove_dir_all(&work);
+    let installer = fetch_installer(&url, &work)?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let pid = std::process::id();
+    let ext = installer.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+
+    if cfg!(target_os = "macos") && ext == "dmg" {
+        let bundle = app_bundle(&exe).ok_or("la app no está dentro de un paquete .app")?;
+        let parent = bundle.parent().ok_or("carpeta de la app desconocida")?;
+        // Sin permiso para escribir junto a la app (p. ej. /Applications de otro
+        // usuario) no se intenta: se usa la descarga manual.
+        let probe = parent.join(".terminal-morph-update-test");
+        std::fs::write(&probe, b"").map_err(|_| format!("no se puede escribir en {}", parent.display()))?;
+        let _ = std::fs::remove_file(&probe);
+        let mnt = work.join("mnt");
+        let o = crate::proc::quiet("hdiutil")
+            .args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint"])
+            .arg(&mnt)
+            .arg(&installer)
+            .output()
+            .map_err(|e| format!("hdiutil: {e}"))?;
+        if !o.status.success() {
+            return Err(format!("no se pudo abrir el .dmg: {}", String::from_utf8_lossy(&o.stderr).trim()));
+        }
+        let src = std::fs::read_dir(&mnt)
+            .map_err(|e| e.to_string())?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .find(|p| p.extension().and_then(|e| e.to_str()) == Some("app"));
+        let staged = parent.join(".Terminal Morph.update.app");
+        let copied = src.as_ref().map(|src| {
+            let _ = std::fs::remove_dir_all(&staged);
+            crate::proc::quiet("ditto").arg(src).arg(&staged).status().map(|s| s.success()).unwrap_or(false)
+        });
+        let _ = crate::proc::quiet("hdiutil").args(["detach", "-quiet"]).arg(&mnt).status();
+        if copied != Some(true) {
+            let _ = std::fs::remove_dir_all(&staged);
+            return Err("el .dmg no trae la app".into());
+        }
+        let (b, st) = (sh_quote(&bundle.to_string_lossy()), sh_quote(&staged.to_string_lossy()));
+        let script = format!(
+            "while kill -0 {pid} 2>/dev/null; do sleep 0.3; done; \
+             rm -rf {b}.old; \
+             if mv {b} {b}.old; then if mv {st} {b}; then rm -rf {b}.old; else mv {b}.old {b}; fi; fi; \
+             rm -rf {st}; open {b}"
+        );
+        crate::proc::quiet("/bin/sh").args(["-c", &script]).spawn().map_err(|e| format!("sh: {e}"))?;
+    } else if cfg!(windows) && ext == "exe" {
+        // Instalador NSIS en modo silencioso (/S); luego vuelve a abrir la app.
+        let script = format!(
+            "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
+             Start-Process -Wait -FilePath {i} -ArgumentList '/S'; \
+             Start-Process -FilePath {e}",
+            i = ps_quote(&installer.to_string_lossy()),
+            e = ps_quote(&exe.to_string_lossy()),
+        );
+        crate::proc::quiet("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+            .spawn()
+            .map_err(|e| format!("powershell: {e}"))?;
+    } else {
+        return Err("en este sistema la actualización se instala a mano".into());
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        app.exit(0);
+    });
+    Ok(())
 }
 
 /// Abre una página https en el navegador (p. ej. la descarga de una versión nueva).
@@ -245,6 +345,16 @@ mod tests {
         assert_eq!(installer_name(&format!("{base}v0.4.0/../../x.dmg")), None);
         assert_eq!(installer_name(&format!("{base}v0.4.0/notas.txt")), None);
         assert_eq!(installer_name("https://github.com/otro/repo/releases/download/v1/x.dmg"), None);
+    }
+
+    #[test]
+    fn comillas_para_el_ayudante() {
+        assert_eq!(sh_quote("/Applications/Terminal Morph.app"), "'/Applications/Terminal Morph.app'");
+        assert_eq!(sh_quote("a'b"), "'a'\\''b'");
+        assert_eq!(ps_quote("C:\\Users\\o'neil\\x.exe"), "'C:\\Users\\o''neil\\x.exe'");
+        let exe = std::path::Path::new("/Applications/Terminal Morph.app/Contents/MacOS/terminal-morph");
+        assert_eq!(app_bundle(exe).as_deref(), Some(std::path::Path::new("/Applications/Terminal Morph.app")));
+        assert_eq!(app_bundle(std::path::Path::new("/usr/bin/x/y/z")), None);
     }
 
     #[test]

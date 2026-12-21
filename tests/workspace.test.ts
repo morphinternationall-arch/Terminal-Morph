@@ -33,6 +33,13 @@ describe("nombres de pestañas", () => {
 });
 
 describe("pestañas ocultas", () => {
+  it("recuerda el shell propio de la pestaña", () => {
+    const leaf = { kind: "leaf", cwd: null };
+    const w = parseWorkspace(JSON.stringify({ active: 0, tabs: [{ root: leaf, focus: 0, shell: " C:\\Windows\\System32\\cmd.exe " }, { root: leaf, focus: 0, shell: 5 }] }));
+    expect(w?.tabs[0].shell).toBe("C:\\Windows\\System32\\cmd.exe");
+    expect(w?.tabs[1].shell).toBeUndefined();
+  });
+
   it("recuerda solo stashed === true", () => {
     const leaf = { kind: "leaf", cwd: null };
     const w = parseWorkspace(JSON.stringify({ active: 0, tabs: [{ root: leaf, focus: 0, stashed: true }, { root: leaf, focus: 0, stashed: "sí" }] }));

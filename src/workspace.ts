@@ -8,7 +8,7 @@ export type SavedNode =
   | { kind: "leaf"; cwd: string | null }
   | { kind: "split"; dir: SplitDir; ratio: number; a: SavedNode; b: SavedNode };
 
-export interface SavedTab { root: SavedNode; focus: number; sessionId?: string; name?: string; stashed?: boolean }
+export interface SavedTab { root: SavedNode; focus: number; sessionId?: string; name?: string; stashed?: boolean; shell?: string }
 export interface SavedWorkspace { tabs: SavedTab[]; active: number }
 
 const KEY = "terminal-morph.workspace.v1";
@@ -41,8 +41,9 @@ export function parseWorkspace(raw: string | null): SavedWorkspace | null {
     if (!w || !Array.isArray(w.tabs)) return null;
     const tabs = w.tabs.filter((t) => t && valid(t.root)).slice(0, 30).map((t) => {
       const name = typeof t.name === "string" ? t.name.trim().slice(0, 60) : "";
-      const { name: _drop, stashed: _s, ...rest } = t;
-      return { ...rest, ...(name ? { name } : {}), ...(t.stashed === true ? { stashed: true } : {}) };
+      const shell = typeof t.shell === "string" ? t.shell.trim().slice(0, 200) : "";
+      const { name: _drop, stashed: _s, shell: _sh, ...rest } = t;
+      return { ...rest, ...(name ? { name } : {}), ...(t.stashed === true ? { stashed: true } : {}), ...(shell ? { shell } : {}) };
     });
     if (!tabs.length) return null;
     return { tabs, active: Math.min(Math.max(0, Number(w.active) || 0), tabs.length - 1) };

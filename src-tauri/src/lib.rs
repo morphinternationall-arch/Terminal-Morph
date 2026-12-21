@@ -119,6 +119,7 @@ pub fn run() {
             system::diagnostics,
             system::fetch_update_manifest,
             system::download_update,
+            system::apply_update,
             system::open_external,
             set_blur,
         ])

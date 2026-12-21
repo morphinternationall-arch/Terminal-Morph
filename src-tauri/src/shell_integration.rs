@@ -12,6 +12,9 @@ const ZSH_FILES: [(&str, &str); 4] = [
     (".zshrc", include_str!("../shell/zsh/.zshrc")),
     (".zlogin", include_str!("../shell/zsh/.zlogin")),
 ];
+/// Prompt de cmd: OSC 7 con la carpeta ($P) terminado en ESC \\, y luego el
+/// prompt de siempre (C:\\carpeta>).
+const CMD_PROMPT: &str = "$E]7;file://localhost/$P$E\\$P$G";
 const BASH_RC: &str = include_str!("../shell/morph.bash");
 
 /// Integración para PowerShell: avisa la carpeta actual (OSC 7) en cada
@@ -67,10 +70,25 @@ impl InputStyle {
 fn pwsh_setup(style: &InputStyle) -> String {
     // Sin comillas dobles: así el argumento sobrevive intacto a la línea de
     // comandos de Windows.
+    //
+    // Marcas para la vista de chat, igual que zsh y bash:
+    //   prompt → OSC 133;D;código (si corrió algo), OSC 7 y OSC 133;A
+    //   Enter  → OSC 1717;cmd;texto y OSC 133;C (PSReadLine no tiene
+    //            "preexec": envolvemos PSConsoleHostReadLine, que devuelve
+    //            la línea justo después de Enter y antes de ejecutarla).
     let mut s = String::from(
-        "$global:__morphPrompt = $function:prompt; \
-         function global:prompt { $p = $executionContext.SessionState.Path.CurrentLocation.ProviderPath; \
-         ([char]27 + ']7;file://localhost/' + ($p -replace '\\\\','/') + [char]7) + (& $global:__morphPrompt) }; ",
+        "$global:__morphRan = $false; \
+         $global:__morphPrompt = $function:prompt; \
+         function global:prompt { $ok = $global:?; $ec = if ($ok) { 0 } elseif ($global:LASTEXITCODE) { $global:LASTEXITCODE } else { 1 }; \
+         $e = [char]27; $b = [char]7; $m = ''; \
+         if ($global:__morphRan) { $m = $e + ']133;D;' + $ec + $b; $global:__morphRan = $false }; \
+         $p = $executionContext.SessionState.Path.CurrentLocation.ProviderPath; \
+         $m + $e + ']7;file://localhost/' + ($p -replace '\\\\','/') + $b + $e + ']133;A' + $b + (& $global:__morphPrompt) }; \
+         Import-Module PSReadLine -ErrorAction SilentlyContinue; \
+         if (Test-Path Function:\\PSConsoleHostReadLine) { $global:__morphReadLine = $function:PSConsoleHostReadLine; \
+         function global:PSConsoleHostReadLine { $l = & $global:__morphReadLine; \
+         if ($l -and $l.Trim()) { $global:__morphRan = $true; $t = $l -replace '[\\x00-\\x1f\\x7f]',' '; \
+         [Console]::Write([char]27 + ']1717;cmd;' + $t + [char]7 + [char]27 + ']133;C' + [char]7) }; $l } }; ",
     );
     let sgr = style.sgr();
     if !sgr.is_empty() {
@@ -93,6 +111,7 @@ pub enum ShellKind {
     Zsh,
     Bash,
     PowerShell,
+    Cmd,
     Other,
 }
 
@@ -106,6 +125,7 @@ pub fn kind_of(shell: &str) -> ShellKind {
         "zsh" => ShellKind::Zsh,
         "bash" => ShellKind::Bash,
         "powershell" | "pwsh" => ShellKind::PowerShell,
+        "cmd" => ShellKind::Cmd,
         _ => ShellKind::Other,
     }
 }
@@ -159,6 +179,14 @@ pub fn build_command(shell: &str, style: &InputStyle, data_dir: Option<PathBuf>)
             let setup = pwsh_setup(style);
             cmd.args(["-NoLogo", "-NoExit", "-Command", &setup]);
         }
+        // cmd no tiene ganchos antes/después de cada comando: solo avisa la
+        // carpeta (OSC 7) desde el prompt, así la pestaña es una terminal normal
+        // (sin vista de chat) que sí sabe dónde está. Se respeta un PROMPT propio.
+        (ShellKind::Cmd, _) => {
+            if std::env::var_os("PROMPT").is_none() {
+                cmd.env("PROMPT", CMD_PROMPT);
+            }
+        }
         // Shell de login (-l): las apps abiertas desde Finder no heredan el
         // PATH de la terminal, así que el shell lo carga de tus archivos.
         // En Windows (WSL, cmd, nu) no: `wsl.exe -l` lista las distros y sale.
@@ -180,6 +208,8 @@ mod tests {
         assert_eq!(kind_of("/opt/homebrew/bin/bash"), ShellKind::Bash);
         assert_eq!(kind_of("powershell.exe"), ShellKind::PowerShell);
         assert_eq!(kind_of("/usr/local/bin/fish"), ShellKind::Other);
+        assert_eq!(kind_of("cmd.exe"), ShellKind::Cmd);
+        assert_eq!(CMD_PROMPT, "$E]7;file://localhost/$P$E\\$P$G");
     }
 
     #[test]
@@ -191,6 +221,18 @@ mod tests {
         // El color con el que se borra no lleva subrayado.
         assert!(s.contains("$d = [char]27 + '[36m'"));
         assert!(s.contains("Default = $d"));
+    }
+
+    #[test]
+    fn powershell_marca_prompts_y_comandos() {
+        // Sin estas marcas la vista de chat nunca se activa en Windows.
+        let s = pwsh_setup(&InputStyle { highlight: false, underline: false, color: "x".into() });
+        assert!(!s.contains('"'));
+        assert!(s.contains("]133;A"));
+        assert!(s.contains("]133;C"));
+        assert!(s.contains("]133;D;"));
+        assert!(s.contains("]1717;cmd;"));
+        assert!(s.contains("function global:PSConsoleHostReadLine"));
     }
 
     #[test]

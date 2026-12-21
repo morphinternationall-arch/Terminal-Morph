@@ -69,6 +69,8 @@ export class Pane {
   private marks = false;
   private settings: Settings;
   title = "shell";
+  /** Shell propio de esta pestaña (p. ej. cmd); vacío = el de Ajustes. */
+  shell = "";
   /** Carpeta actual, según avisa el shell (OSC 7) en cada prompt. */
   cwd: string | null = null;
   ptyId: number | null = null;
@@ -257,7 +259,7 @@ export class Pane {
         highlight: this.settings.highlightInput,
         underline: this.settings.underlineInput,
         inputColor: this.settings.inputColor,
-        shell: this.settings.shell || undefined,
+        shell: this.shell || this.settings.shell || undefined,
       });
       if (this.disposed) backend.kill(this.ptyId);
       else if (initialInput) backend.write(this.ptyId, initialInput);
