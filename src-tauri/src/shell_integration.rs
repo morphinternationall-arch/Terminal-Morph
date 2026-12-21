@@ -304,3 +304,110 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 }
+
+/// Pruebas con los shells de verdad de Windows (corren en la PC con Windows
+/// del CI): que cada uno mande las marcas que usa la vista de chat.
+#[cfg(all(test, windows))]
+mod windows_reales {
+    use super::*;
+    use portable_pty::{native_pty_system, PtySize};
+    use std::path::Path;
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// Abre el shell con la integración, escribe `echo hola` y devuelve todo lo que imprimió.
+    fn correr(shell: &str) -> String {
+        let dir = std::env::temp_dir().join(format!("morph-win-{}-{}", std::process::id(), Path::new(shell).file_stem().unwrap().to_string_lossy()));
+        let pair = native_pty_system().openpty(PtySize { rows: 30, cols: 120, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let cmd = build_command(shell, &InputStyle::default(), Some(dir.clone()), None);
+        let mut child = pair.slave.spawn_command(cmd).unwrap();
+        drop(pair.slave);
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let writer = Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        {
+            let (out, writer) = (out.clone(), writer.clone());
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                while let Ok(n) = reader.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    let chunk = &buf[..n];
+                    // ConPTY pregunta dónde está el cursor al arrancar y espera respuesta.
+                    if chunk.windows(4).any(|w| w == b"\x1b[6n") {
+                        let _ = writer.lock().unwrap().write_all(b"\x1b[1;1R");
+                    }
+                    out.lock().unwrap().extend_from_slice(chunk);
+                }
+            });
+        }
+        let esperar = |pat: &str, secs: u64| {
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_secs(secs) {
+                if String::from_utf8_lossy(&out.lock().unwrap()).contains(pat) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        };
+        esperar("]133;A", 20);
+        writer.lock().unwrap().write_all(b"echo hola\r").unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        let _ = writer.lock().unwrap().write_all(b"exit\r");
+        std::thread::sleep(Duration::from_secs(1));
+        let _ = child.kill();
+        std::fs::remove_dir_all(dir).ok();
+        let s = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+        println!("--- {shell} ---\n{}", s.escape_debug());
+        s
+    }
+
+    fn marcas(s: &str) -> usize {
+        s.matches("]133;A").count()
+    }
+
+    #[test]
+    fn windows_powershell() {
+        let s = correr("powershell.exe");
+        assert!(s.contains("]1717;cmd;echo hola"), "falta el comando");
+        assert!(s.contains("]133;C"), "falta el inicio de la salida");
+        assert!(s.contains("]133;D;0"), "falta el fin con código 0");
+        assert!(marcas(&s) >= 2, "faltan prompts");
+    }
+
+    #[test]
+    fn windows_cmd() {
+        let s = correr("cmd.exe");
+        assert!(s.contains("]7;file://localhost/"), "falta la carpeta");
+        assert!(s.contains("]133;D"), "falta el fin del comando");
+        assert!(marcas(&s) >= 2, "faltan prompts");
+    }
+
+    #[test]
+    fn windows_pwsh7() {
+        let pwsh = Path::new(&std::env::var("ProgramFiles").unwrap_or_default()).join("PowerShell\\7\\pwsh.exe");
+        if !pwsh.is_file() {
+            println!("PowerShell 7 no está instalado: se omite");
+            return;
+        }
+        let s = correr(&pwsh.to_string_lossy());
+        assert!(s.contains("]1717;cmd;echo hola"));
+        assert!(s.contains("]133;D;0"));
+    }
+
+    #[test]
+    fn windows_wsl() {
+        // WSL solo existe para el usuario que lo instaló (no para un servicio).
+        let ok = crate::proc::quiet("wsl.exe").args(["-e", "true"]).status().map(|s| s.success()).unwrap_or(false);
+        if !ok {
+            println!("WSL no está disponible para este usuario: se omite");
+            return;
+        }
+        let s = correr("wsl.exe");
+        assert!(s.contains("]1717;cmd;echo hola"));
+        assert!(s.contains("]133;D;0"));
+        assert!(s.contains("]7;file://"));
+    }
+}
