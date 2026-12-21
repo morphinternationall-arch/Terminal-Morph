@@ -82,7 +82,7 @@ pub fn pty_spawn(
     };
     // Shell elegido en Ajustes (si existe), si no el del sistema.
     let shell = shell.filter(|s| !s.trim().is_empty() && (Path::new(s.trim()).is_file() || !s.contains(['/', '\\']))).map(|s| s.trim().to_string());
-    let mut cmd = shell_integration::build_command(&shell.unwrap_or_else(default_shell), &style, data_dir);
+    let mut cmd = shell_integration::build_command(&shell.unwrap_or_else(default_shell), &style, data_dir, cwd.as_deref());
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "TerminalMorph");

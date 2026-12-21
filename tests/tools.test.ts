@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseName, parseOsc7, shellQuote, isPasswordPrompt } from "../src/tools";
+import { baseName, isCmdShell, parseOsc7, shellQuote, isPasswordPrompt } from "../src/tools";
 
 describe("utilidades del panel lateral", () => {
   it("lee la carpeta actual que manda el shell", () => {
@@ -24,5 +24,15 @@ describe("isPasswordPrompt", () => {
     expect(isPasswordPrompt("ana@prod-01's password: ")).toBe(true);
     expect(isPasswordPrompt("Enter passphrase for key '/Users/a/.ssh/id_ed25519': ")).toBe(true);
     expect(isPasswordPrompt("Last login: hoy\r\n$ ")).toBe(false);
+  });
+});
+
+describe("isCmdShell", () => {
+  it("reconoce cmd por nombre o ruta", () => {
+    expect(isCmdShell("C:\\Windows\\System32\\cmd.exe")).toBe(true);
+    expect(isCmdShell("cmd")).toBe(true);
+    expect(isCmdShell("powershell.exe")).toBe(false);
+    expect(isCmdShell("C:\\tools\\mycmd.exe")).toBe(false);
+    expect(isCmdShell("")).toBe(false);
   });
 });
