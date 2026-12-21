@@ -4,6 +4,7 @@ import { layoutGraph, type GraphRow } from "./graph";
 import type { ArchivedTab } from "./archive";
 import { baseName, envLoadCommand, localUrl, maskValue, shellQuote, userQuote, tools, type Commit, type Container, type DockerInfo, type Entry, type EnvInfo, type GitStatus, type Listener } from "./tools";
 import { isInside } from "./session-state";
+import { dev, shortVersion, type EnvReport, type ProjectInfo } from "./devtools";
 
 export interface SidebarHost {
   /** Abre una pestaña nueva, opcionalmente en una carpeta y con un comando. */
@@ -77,6 +78,9 @@ export class Sidebar {
   private env: EnvInfo | null = null;
   private envOpen = new Set<string>();
   private envReveal = new Set<string>();
+  private project: ProjectInfo | null = null;
+  private shellEnv: EnvReport | null = null;
+  private allScripts = false;
 
   constructor(private host: SidebarHost) {
     try {
@@ -128,6 +132,7 @@ export class Sidebar {
       this.env = null;
       this.envOpen.clear();
       this.envReveal.clear();
+      if (this.project && !isInside(cwd, this.project.root)) this.project = null;
       this.renderTerminal();
     }
     clearTimeout(this.refreshTimer);
@@ -138,10 +143,11 @@ export class Sidebar {
     const cwd = this.cwd;
     if (!cwd) return;
     const paths = [cwd, ...this.expanded];
-    const [git, log, env, ...lists] = await Promise.all([
+    const [git, log, env, project, ...lists] = await Promise.all([
       tools.gitStatus(cwd).catch(() => null),
       tools.gitLog(cwd).catch(() => [] as Commit[]),
       tools.envScan(cwd),
+      dev.projectScan(cwd),
       ...paths.map((p) => tools.listDir(p).catch(() => [] as Entry[])),
     ]);
     if (cwd !== this.cwd) return;
@@ -149,6 +155,9 @@ export class Sidebar {
     this.log = git ? (log as Commit[]) : [];
     this.graph = layoutGraph(this.log);
     this.env = env as EnvInfo | null;
+    const p = project as ProjectInfo | null;
+    if (p?.root !== this.project?.root) this.allScripts = false;
+    this.project = p;
     paths.forEach((p, i) => this.dirs.set(p, lists[i] as Entry[]));
     this.renderTerminal();
   }
@@ -357,6 +366,8 @@ export class Sidebar {
       const open = this.openFilesSection();
       if (open) body.append(open);
       body.append(this.projectsSection());
+      const proj = this.projectSection();
+      if (proj) body.append(proj);
       const stashed = this.stashedSection();
       if (stashed) body.append(stashed);
       const arch = this.archivedSection();
@@ -676,6 +687,73 @@ export class Sidebar {
       }
     }
     return this.section(t("Entorno · {dir}", { dir: baseName(env.dir) }), list);
+  }
+
+  /** Lo que avisa el shell del panel activo (venv de Python, versión de Node). */
+  setShellEnv(env: EnvReport | null): void {
+    if (JSON.stringify(env) === JSON.stringify(this.shellEnv)) return;
+    this.shellEnv = env;
+    if (this.project) this.renderTerminal();
+  }
+
+  /** Scripts del proyecto (un clic los corre) y las versiones de Node/Python que pide. */
+  private projectSection(): HTMLElement | null {
+    const p = this.project;
+    if (!p) return null;
+    const list = h("div", { class: "sb-list" });
+    const chips = h("div", { class: "sb-chips" });
+    const live = this.shellEnv;
+    if (p.node_pm) chips.append(h("span", { class: "sb-chip" }, p.node_pm));
+    if (p.python_pm) chips.append(h("span", { class: "sb-chip" }, p.python_pm));
+    for (const r of p.runtimes) {
+      const label = r.kind === "node" ? "Node" : r.kind === "python" ? "Python" : r.kind;
+      const now = r.kind === "node" ? live?.node : r.kind === "python" ? live?.python : undefined;
+      // Solo se compara una versión exacta o mayor ("22", "3.12"), no rangos (">=20").
+      const off = !!now && /^v?\d+(\.\d+)*$/.test(r.version) && !(now + ".").startsWith(r.version.replace(/^v/, "") + ".");
+      const chip = h("span", { class: "sb-chip" + (off ? " warn" : ""), title: off ? t("{file} pide {name} {want}; esta terminal usa {now}", { file: r.file, name: label, want: r.version, now: now! }) : t("Lo pide {file}", { file: r.file }) },
+        `${label} ${r.version}` + (off ? ` ≠ ${shortVersion(now!, 2)}` : ""));
+      chips.append(chip);
+    }
+    if (p.venv) {
+      const active = !!live?.venv;
+      const chip = h("span", { class: "sb-chip" + (active ? " ok" : ""), title: active ? t("Entorno virtual activo en esta terminal") : t("Entorno virtual de Python del proyecto") },
+        `${p.venv}${p.venv_python ? " · " + shortVersion(p.venv_python, 2) : ""}${active ? " ✓" : ""}`);
+      chips.append(chip);
+      if (!active) {
+        const sep = isWindows ? "\\" : "/";
+        const base = p.root.replace(/[\\/]+$/, "") + sep + p.venv;
+        const cmd = isWindows ? `& ${userQuote(base + "\\Scripts\\Activate.ps1")}` : `source ${shellQuote(base + "/bin/activate")}`;
+        const act = h("button", { class: "sb-chip action", title: cmd }, t("Activar"));
+        act.addEventListener("click", () => this.host.type(cmd + "\r"));
+        chips.append(act);
+      }
+    }
+    if (chips.childElementCount) list.append(chips);
+    const shown = this.allScripts ? p.scripts : p.scripts.slice(0, 8);
+    for (const sc of shown) {
+      const row = h("button", { class: "sb-row sb-script", title: `${sc.command}${sc.detail && sc.detail !== sc.command ? "\n" + sc.detail : ""}\n${t("Clic: correrlo en una pestaña nueva")}` },
+        h("span", { class: "sb-run", "aria-hidden": "true" }, "▶"),
+        h("span", { class: "sb-name mono" }, sc.name),
+        h("span", { class: "sb-detail" }, sc.detail || sc.source));
+      const here = h("span", { class: "dk-act", role: "button", title: t("Escribirlo en la terminal activa (sin Enter)") }, "⌨");
+      here.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.host.type(sc.command);
+      });
+      row.append(here);
+      row.addEventListener("click", () => this.host.openTab(p.root, sc.command + "\r"));
+      list.append(row);
+    }
+    if (p.scripts.length > 8) {
+      const more = h("button", { class: "sb-add" }, this.allScripts ? t("Ver menos") : t("Ver todos ({n})", { n: p.scripts.length }));
+      more.addEventListener("click", () => {
+        this.allScripts = !this.allScripts;
+        this.render();
+      });
+      list.append(more);
+    }
+    if (!p.scripts.length && !chips.childElementCount) return null;
+    return this.section(t("Proyecto · {name}", { name: p.name }), list);
   }
 
   private sshSection(): HTMLElement {

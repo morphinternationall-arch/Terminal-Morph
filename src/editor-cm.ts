@@ -61,3 +61,11 @@ export async function createState(text: string, path: string, onChange: () => vo
 export function createView(state: EditorState, parent: HTMLElement): EditorView {
   return new EditorView({ state, parent });
 }
+
+/** Lleva el cursor a una línea (y columna), centrada en pantalla. */
+export function gotoLine(view: EditorView, line: number, col = 1): void {
+  const doc = view.state.doc;
+  const l = doc.line(Math.min(Math.max(1, line), doc.lines));
+  const pos = Math.min(l.from + Math.max(0, col - 1), l.to);
+  view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
+}

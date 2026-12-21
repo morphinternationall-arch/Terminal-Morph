@@ -156,6 +156,11 @@ export class SettingsPanel {
         <h3>${t("Vista de chat")}</h3>
         <label class="check"><input name="chat" type="checkbox" ${s.chatView ? "checked" : ""}> ${t("Mostrar la terminal como un chat: tus comandos a la derecha y las respuestas a la izquierda")}</label>
         <p class="hint">${t("Funciona con zsh y bash. Los programas de pantalla completa (vim, htop) y las sesiones de IA se ven como siempre. Haz clic en un comando para volver a escribirlo.")}</p>
+      </section>
+      <section class="checks">
+        <h3>${t("Proyectos de Python y Node")}</h3>
+        <label class="check"><input name="autoEnv" type="checkbox" ${s.autoEnv ? "checked" : ""}> ${t("Activar solo el entorno del proyecto al entrar a su carpeta (.venv de Python y versión de Node de .nvmrc)")}</label>
+        <p class="hint">${t("Funciona con zsh, bash y PowerShell. Para Node usa fnm o nvm si los tienes. Se aplica a los paneles nuevos.")}</p>
       </section>`;
   }
 
@@ -315,6 +320,7 @@ export class SettingsPanel {
     on<HTMLInputElement>("ul", "change", (el) => this.store.update({ underlineInput: el.checked }));
     on<HTMLSelectElement>("inputColor", "change", (el) => this.store.update({ inputColor: el.value as InputColor }));
     on<HTMLInputElement>("chat", "change", (el) => this.store.update({ chatView: el.checked }));
+    on<HTMLInputElement>("autoEnv", "change", (el) => this.store.update({ autoEnv: el.checked }));
 
     // Terminal
     on<HTMLSelectElement>("lang", "change", (el) => {

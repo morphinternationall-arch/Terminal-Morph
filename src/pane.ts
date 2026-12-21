@@ -3,6 +3,7 @@ import { t } from "./i18n";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { dev, findFileRefs, parseEnvReport, resolveRef, type EnvReport } from "./devtools";
 import { backend } from "./backend";
 import { ChatLog } from "./chat";
 import { Composer } from "./composer";
@@ -33,6 +34,10 @@ export interface PaneEvents {
   onRecord?(p: Pane, r: CommandRecord): void;
   /** Comandos anteriores de todas las pestañas (del más viejo al más nuevo), para ↑ y ↓. */
   commands?(): readonly string[];
+  /** Clic en una ruta de la salida (p. ej. src/app.ts:42:7): abrirla en el editor. */
+  openFile?(path: string, line?: number, col?: number): void;
+  /** Cambió el entorno activo del shell (venv de Python, versión de Node). */
+  onEnv?(p: Pane): void;
 }
 
 let homePromise: Promise<string | null> | null = null;
@@ -158,6 +163,7 @@ export class Pane {
     this.applyLayoutVars(settings);
     this.term.loadAddon(this.fitAddon);
     this.term.loadAddon(new WebLinksAddon());
+    this.registerFileLinks();
     this.term.onTitleChange((t) => {
       this.title = t || "shell";
       this.events.onTitle(this);
@@ -199,7 +205,10 @@ export class Pane {
       return true;
     });
     this.term.parser.registerOscHandler(1717, (data) => {
-      if (data.startsWith("cmd;")) {
+      if (data.startsWith("env;")) {
+        this.env = parseEnvReport(data.slice(4));
+        this.events.onEnv?.(this);
+      } else if (data.startsWith("cmd;")) {
         this.pendingCmd = data.slice(4).trim();
         this.chat.setCommand(data.slice(4));
       }
@@ -232,6 +241,54 @@ export class Pane {
     this.el.addEventListener("mousedown", () => this.events.onFocus(this));
   }
 
+  /** Entorno activo que avisa el shell (venv de Python, versión de Node). */
+  env: EnvReport | null = null;
+
+  /**
+   * Las rutas de archivos en la salida (errores de tsc, ESLint, pytest, Node,
+   * Rust…) se vuelven enlaces: clic abre el archivo en el editor en esa línea.
+   * Solo se marcan las que existen, relativas a la carpeta del panel.
+   */
+  private registerFileLinks(): void {
+    this.term.registerLinkProvider({
+      provideLinks: (y, callback) => {
+        const line = this.term.buffer.active.getLine(y - 1);
+        if (!line || !this.events.openFile) return callback(undefined);
+        // Texto de la línea y, para cada carácter, su columna (los caracteres anchos ocupan dos).
+        let text = "";
+        const cols: number[] = [];
+        for (let x = 0; x < line.length; x++) {
+          const cell = line.getCell(x);
+          if (!cell || cell.getWidth() === 0) continue;
+          const ch = cell.getChars() || " ";
+          for (let k = 0; k < ch.length; k++) cols.push(x + 1);
+          text += ch;
+        }
+        const refs = findFileRefs(text);
+        if (!refs.length) return callback(undefined);
+        const full = refs.map((r) => resolveRef(r.path, this.cwd, this.chatHome));
+        const asked = full.filter((p): p is string => !!p);
+        void dev.filesExist(asked).then((ok) => {
+          const exists = new Map(asked.map((p, i) => [p, ok[i]]));
+          const links = refs.flatMap((r, i) => {
+            const path = full[i];
+            if (!path || !exists.get(path)) return [];
+            return [{
+              range: { start: { x: cols[r.start], y }, end: { x: cols[r.end - 1], y } },
+              text: text.slice(r.start, r.end),
+              decorations: { pointerCursor: true, underline: true },
+              activate: (e: MouseEvent) => {
+                e.preventDefault();
+                this.events.openFile?.(path, r.line, r.col);
+              },
+            }];
+          });
+          callback(links.length ? links : undefined);
+        });
+      },
+    });
+  }
+
   /** Abre la terminal y arranca el shell. El panel ya debe estar en la página. */
   async start(cwd?: string, initialInput?: string, history?: string, adopt?: number): Promise<void> {
     if (this.opened) return;
@@ -260,6 +317,7 @@ export class Pane {
         underline: this.settings.underlineInput,
         inputColor: this.settings.inputColor,
         shell: this.shell || this.settings.shell || undefined,
+        autoEnv: this.settings.autoEnv,
       });
       if (this.disposed) backend.kill(this.ptyId);
       else if (initialInput) backend.write(this.ptyId, initialInput);

@@ -18,6 +18,10 @@ Terminal personalizable para macOS: pestañas, paneles divididos, temas y fuente
 - **Ocultar pestañas** (icono "—" al pasar el ratón o ⌘⇧H): la pestaña sale de la barra pero **sigue corriendo** (útil para `caffeinate`, servidores, descargas). Aparece en "Ocultas" del panel lateral con un punto verde si está imprimiendo algo; clic para volver a mostrarla.
 - **Archivar pestañas** (icono al pasar el ratón o ⌘⇧A): se guardan con su nombre, divisiones, carpetas y lo último que mostraba cada panel. Aparecen en "Archivadas" del panel lateral; al reabrir, el texto anterior se ve atenuado arriba del shell nuevo.
 - Enlaces clicables y render por GPU (WebGL).
+- **Para programar en JavaScript, TypeScript y Python**:
+  - **Scripts del proyecto con un clic**: la sección "Proyecto" del panel lateral lee `package.json` (con npm, pnpm, yarn o bun según el archivo de bloqueo), `deno.json`, `pyproject.toml` (uv, poetry, pdm, poe, hatch), `manage.py` de Django, pytest, `Makefile` y `justfile`. Clic corre el script en una pestaña nueva en la carpeta del proyecto; ⌨ lo escribe en la terminal activa. También muestra la versión de Node o Python que pide el proyecto (`.nvmrc`, `.node-version`, `.python-version`, `.tool-versions`, `engines`) y avisa si la terminal usa otra.
+  - **Entorno automático** (Ajustes › Escritura y chat): al entrar a una carpeta con `.venv` (o `venv`) se activa solo, y con `.nvmrc` / `.node-version` cambia la versión de Node con fnm o nvm. Al salir se desactiva; un entorno que activaste tú no se toca. La pestaña muestra lo activo, p. ej. `py 3.12 · node 22`. Funciona con zsh, bash y PowerShell.
+  - **Errores clicables**: las rutas en la salida de tsc, ESLint, Vitest, Jest, Node, pytest, Python, Rust o Go (`src/app.ts:42:7`, `File "x.py", line 7`…) se subrayan al pasar el ratón; clic abre el archivo en el editor en esa línea.
 - Panel lateral (⌘B o el botón junto al logo) con selector Terminal | IA:
   - **Proyectos**: agrega carpetas y ábrelas en una pestaña nueva con un clic.
   - **Archivos** de la carpeta donde estás: clic en carpeta la abre, doble clic hace `cd`, clic en archivo lo abre en el editor (⌥ clic pega su ruta).

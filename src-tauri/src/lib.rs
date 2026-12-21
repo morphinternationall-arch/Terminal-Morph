@@ -1,4 +1,5 @@
 mod agents;
+mod devtools;
 mod docker;
 mod local;
 mod proc;
@@ -114,6 +115,8 @@ pub fn run() {
             local::logs_stop,
             local::kill_session_procs,
             local::context_snippet,
+            devtools::project_scan,
+            devtools::files_exist,
             system::detect_shells,
             system::on_battery,
             system::diagnostics,

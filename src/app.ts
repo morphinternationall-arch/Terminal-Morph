@@ -19,6 +19,7 @@ import { deserialize, namedWorkspaces, serialize, workspaceStore, type NamedWork
 import { ArchiveStore } from "./archive";
 import { setLang, t } from "./i18n";
 import { Sidebar } from "./sidebar";
+import { envBadge } from "./devtools";
 import { baseName, formatMetrics, localUrl, shellQuote, tools, type Listener, type Metrics } from "./tools";
 import { applyUiTheme, resolveTheme } from "./themes";
 import { invoke } from "@tauri-apps/api/core";
@@ -320,6 +321,11 @@ export class App {
         this.saveWorkspace();
       },
       onTitle: () => this.renderTabs(),
+      openFile: (path, line, col) => void this.editor.open(path, line, col),
+      onEnv: (p) => {
+        this.renderTabs();
+        if (p === this.tab?.focused) this.sidebar.setShellEnv(p.env);
+      },
       onExit: (p) => this.closePane(p),
       onRecord: (_p, r) => this.history.add(r),
       commands: () => this.history.list().map((r) => r.command),
@@ -371,6 +377,7 @@ export class App {
     this.tabs[i].focused.focus();
     this.saveWorkspace();
     this.sidebar?.setCwd(this.tabs[i].focused.cwd);
+    this.sidebar?.setShellEnv(this.tabs[i].focused.env);
     if (this.sidebar?.isIaMode) {
       this.sidebar.render();
       this.refreshChangeCounts();
@@ -502,6 +509,15 @@ export class App {
         });
         parts.push(b);
       }
+    }
+    const env = envBadge(tab.focused.env);
+    if (env) {
+      const b = document.createElement("span");
+      b.className = "tab-badge env";
+      b.textContent = env;
+      const e = tab.focused.env!;
+      b.title = [e.venv ? t("Python {v} del entorno {venv}", { v: e.python ?? "", venv: e.venv }) : e.python ? `Python ${e.python}` : "", e.node ? `Node ${e.node}` : ""].filter(Boolean).join("\n");
+      parts.push(b);
     }
     const ports = this.tabPorts(tab);
     for (const l of ports.slice(0, 2)) {
@@ -732,7 +748,10 @@ export class App {
     tab.focused = p;
     leaves(tab.root).forEach((x) => x.el.classList.toggle("focused", x === p));
     this.renderTabs();
-    if (tab === this.tab) this.sidebar.setCwd(p.cwd);
+    if (tab === this.tab) {
+      this.sidebar.setCwd(p.cwd);
+      this.sidebar.setShellEnv(p.env);
+    }
     this.saveWorkspace();
   }
 

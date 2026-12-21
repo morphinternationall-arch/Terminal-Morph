@@ -67,6 +67,40 @@ impl InputStyle {
     }
 }
 
+/// Entorno del proyecto en PowerShell: al entrar a una carpeta con .venv lo
+/// activa (VIRTUAL_ENV + Scripts al PATH, sin Activate.ps1 para no chocar con
+/// la política de ejecución), cambia la versión de Node de .nvmrc con fnm y
+/// avisa qué hay activo con OSC 1717;env. Solo desactiva lo que activó él.
+const PWSH_ENV: &str = "$global:__morphEnvKey = ''; $global:__morphEnvVenv = ''; $global:__morphEnvNode = ''; \
+     function global:__morphVenvOff { if ($global:__morphEnvVenv -and $env:VIRTUAL_ENV -eq $global:__morphEnvVenv) { $v = $global:__morphEnvVenv; $sep = [IO.Path]::PathSeparator; \
+     $env:PATH = (($env:PATH -split $sep) | Where-Object { $_ -ne (Join-Path $v 'Scripts') -and $_ -ne (Join-Path $v 'bin') }) -join $sep; \
+     Remove-Item Env:VIRTUAL_ENV -ErrorAction SilentlyContinue }; $global:__morphEnvVenv = '' }; \
+     function global:__morphEnv { try { \
+     $p = $executionContext.SessionState.Path.CurrentLocation.ProviderPath; \
+     if (($p + '|' + $env:VIRTUAL_ENV + '|' + $env:PATH) -eq $global:__morphEnvKey) { return '' }; \
+     $d = $p; $venv = $null; $nf = $null; $proj = $false; \
+     while ($d -and $d -ne $HOME) { \
+     if (-not $venv) { foreach ($n in '.venv','venv') { if (Test-Path -LiteralPath (Join-Path (Join-Path $d $n) 'pyvenv.cfg')) { $venv = Join-Path $d $n; break } } }; \
+     if (-not $nf) { foreach ($n in '.nvmrc','.node-version') { $f = Join-Path $d $n; if (Test-Path -LiteralPath $f) { $nf = $f; break } } }; \
+     if (Test-Path -LiteralPath (Join-Path $d 'package.json')) { $proj = $true }; \
+     if (($venv -and $nf) -or (Test-Path -LiteralPath (Join-Path $d '.git'))) { break }; \
+     $d = Split-Path -Parent $d }; \
+     if ($env:MORPH_AUTOENV -ne '0') { \
+     if ($venv) { if ($env:VIRTUAL_ENV -ne $venv -and (-not $env:VIRTUAL_ENV -or $env:VIRTUAL_ENV -eq $global:__morphEnvVenv)) { __morphVenvOff; \
+     $s = Join-Path $venv 'Scripts'; if (-not (Test-Path -LiteralPath $s)) { $s = Join-Path $venv 'bin' }; \
+     $env:VIRTUAL_ENV = $venv; $env:PATH = $s + [IO.Path]::PathSeparator + $env:PATH; $global:__morphEnvVenv = $venv } } \
+     else { __morphVenvOff }; \
+     if ($nf -ne $global:__morphEnvNode) { if ($env:FNM_MULTISHELL_PATH -and (Get-Command fnm -ErrorAction SilentlyContinue)) { \
+     if ($nf) { $ver = (Get-Content -LiteralPath $nf -TotalCount 1).Trim(); fnm use --silent-if-unchanged $ver *> $null } \
+     elseif ($global:__morphEnvNode) { fnm use default *> $null } }; $global:__morphEnvNode = $nf } }; \
+     $py = ''; if ($env:VIRTUAL_ENV) { $c = Join-Path $env:VIRTUAL_ENV 'pyvenv.cfg'; if (Test-Path -LiteralPath $c) { \
+     foreach ($l in Get-Content -LiteralPath $c) { if ($l -match '^\\s*version(_info)?\\s*=\\s*(\\d+(\\.\\d+){0,2})') { $py = $Matches[2]; break } } } }; \
+     $nv = ''; if ($proj -or $nf) { $n = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; \
+     if ($n) { $nv = (& $n.Source --version 2>$null) } }; \
+     $global:__morphEnvKey = $p + '|' + $env:VIRTUAL_ENV + '|' + $env:PATH; \
+     $vn = ''; if ($env:VIRTUAL_ENV) { $vn = Split-Path -Leaf $env:VIRTUAL_ENV }; \
+     [char]27 + ']1717;env;py=' + $py + ';venv=' + $vn + ';node=' + $nv + [char]7 } catch { '' } }; ";
+
 fn pwsh_setup(style: &InputStyle) -> String {
     // Sin comillas dobles: así el argumento sobrevive intacto a la línea de
     // comandos de Windows.
@@ -76,14 +110,15 @@ fn pwsh_setup(style: &InputStyle) -> String {
     //   Enter  → OSC 1717;cmd;texto y OSC 133;C (PSReadLine no tiene
     //            "preexec": envolvemos PSConsoleHostReadLine, que devuelve
     //            la línea justo después de Enter y antes de ejecutarla).
-    let mut s = String::from(
+    let mut s = String::from(PWSH_ENV);
+    s.push_str(
         "$global:__morphRan = $false; \
          $global:__morphPrompt = $function:prompt; \
          function global:prompt { $ok = $global:?; $ec = if ($ok) { 0 } elseif ($global:LASTEXITCODE) { $global:LASTEXITCODE } else { 1 }; \
          $e = [char]27; $b = [char]7; $m = ''; \
          if ($global:__morphRan) { $m = $e + ']133;D;' + $ec + $b; $global:__morphRan = $false }; \
          $p = $executionContext.SessionState.Path.CurrentLocation.ProviderPath; \
-         $m + $e + ']7;file://localhost/' + ($p -replace '\\\\','/') + $b + $e + ']133;A' + $b + (& $global:__morphPrompt) }; \
+         $m + $e + ']7;file://localhost/' + ($p -replace '\\\\','/') + $b + (__morphEnv) + $e + ']133;A' + $b + (& $global:__morphPrompt) }; \
          Import-Module PSReadLine -ErrorAction SilentlyContinue; \
          if (Test-Path Function:\\PSConsoleHostReadLine) { $global:__morphReadLine = $function:PSConsoleHostReadLine; \
          function global:PSConsoleHostReadLine { $l = & $global:__morphReadLine; \
@@ -252,5 +287,14 @@ mod tests {
         assert!(dir.join("zsh/.zshrc").exists());
         assert!(dir.join("morph.bash").exists());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn entorno_de_powershell_sin_comillas_dobles() {
+        // Va dentro de -Command: las comillas dobles se pierden en Windows.
+        assert!(!PWSH_ENV.contains('"'));
+        let setup = pwsh_setup(&InputStyle::default());
+        assert!(setup.starts_with(PWSH_ENV));
+        assert!(setup.contains("(__morphEnv) + $e + ']133;A'"));
     }
 }
