@@ -61,7 +61,8 @@ export class Editor {
     return this.isVisible() && this.el.contains(document.activeElement);
   }
 
-  async open(path: string): Promise<void> {
+  /** Abre un archivo; con `line` (y `col`) pone el cursor ahí, p. ej. desde un error de la terminal. */
+  async open(path: string, line?: number, col?: number): Promise<void> {
     let f = this.files.find((x) => x.path === path);
     if (!f) {
       let text: string;
@@ -78,6 +79,7 @@ export class Editor {
     }
     this.select(f);
     this.show();
+    if (line && this.view) this.cm!.gotoLine(this.view, line, col);
   }
 
   show(): void {

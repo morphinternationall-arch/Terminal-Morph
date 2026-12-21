@@ -472,4 +472,20 @@ export const EN: Record<string, string> = {
   "{enter} ejecuta · ⇧{enter} nueva línea · ↑↓ historial · Tab completa": "{enter} runs · ⇧{enter} new line · ↑↓ history · Tab completes",
   "Escribe para responder al proceso…": "Type to answer the process…",
   "Escribe un comando…": "Type a command…",
+
+  // Herramientas para programar
+  "Proyecto · {name}": "Project · {name}",
+  "Python {v} del entorno {venv}": "Python {v} from environment {venv}",
+  "{file} pide {name} {want}; esta terminal usa {now}": "{file} asks for {name} {want}; this terminal uses {now}",
+  "Lo pide {file}": "Required by {file}",
+  "Entorno virtual activo en esta terminal": "Virtual environment active in this terminal",
+  "Entorno virtual de Python del proyecto": "The project's Python virtual environment",
+  "Activar": "Activate",
+  "Clic: correrlo en una pestaña nueva": "Click: run it in a new tab",
+  "Escribirlo en la terminal activa (sin Enter)": "Type it in the active terminal (without Enter)",
+  "Ver menos": "Show less",
+  "Ver todos ({n})": "Show all ({n})",
+  "Proyectos de Python y Node": "Python and Node projects",
+  "Activar solo el entorno del proyecto al entrar a su carpeta (.venv de Python y versión de Node de .nvmrc)": "Activate the project's environment when entering its folder (Python .venv and Node version from .nvmrc)",
+  "Funciona con zsh, bash y PowerShell. Para Node usa fnm o nvm si los tienes. Se aplica a los paneles nuevos.": "Works with zsh, bash and PowerShell. For Node it uses fnm or nvm if you have them. Applies to new panes.",
 };

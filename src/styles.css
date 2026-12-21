@@ -443,3 +443,16 @@ body.eco *, body.eco *::before, body.eco *::after { animation: none !important; 
 .upd-notes { margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; font: 12px/1.45 "JetBrains Mono", ui-monospace, monospace; color: var(--muted); user-select: text; -webkit-user-select: text; }
 .upd-ok { margin: 0; font-size: 12.5px; color: var(--fg); }
 .upd-err { margin: 0 0 8px; font-size: 12.5px; color: var(--bad, #ff7a85); }
+
+/* Herramientas para programar: scripts del proyecto y entorno */
+.sb-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 8px 6px; }
+.sb-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border: none; border-radius: 10px; font: 11px "JetBrains Mono", ui-monospace, monospace; color: var(--muted); background: var(--line); white-space: nowrap; }
+.sb-chip.ok { color: #6fe3a2; background: color-mix(in srgb, #6fe3a2 14%, transparent); }
+.sb-chip.warn { color: #f5c26b; background: color-mix(in srgb, #f5c26b 14%, transparent); }
+.sb-chip.action { color: var(--onAccent, #fff); background: var(--accent); font-family: inherit; font-weight: 600; cursor: pointer; }
+.sb-chip.action:hover { filter: brightness(1.1); }
+.sb-script { justify-content: flex-start; }
+.sb-script .sb-name { flex-shrink: 0; max-width: 55%; }
+.sb-run { flex-shrink: 0; width: 12px; font-size: 9px; color: var(--accent); }
+.sb-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px "JetBrains Mono", ui-monospace, monospace; color: var(--muted); }
+.tab-badge.env { color: #7cc4ff; background: color-mix(in srgb, #7cc4ff 14%, transparent); cursor: default; }
