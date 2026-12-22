@@ -1,4 +1,5 @@
 mod agents;
+mod debug;
 mod devtools;
 mod docker;
 mod jvm_dotnet;
@@ -70,6 +71,7 @@ pub fn run() {
         .manage(pty::PtyState::default())
         .manage(tools::Metrics::default())
         .manage(local::LogState::default())
+        .manage(debug::DebugState::default())
         .manage(Handoff::default())
         .on_window_event(|window, event| {
             use tauri::Manager;
@@ -124,6 +126,10 @@ pub fn run() {
             devtools::format_text,
             devtools::read_test_result,
             jvm_dotnet::read_test_reports,
+            debug::debug_start,
+            debug::debug_send,
+            debug::debug_stop,
+            debug::real_paths,
             system::detect_shells,
             system::on_battery,
             system::diagnostics,

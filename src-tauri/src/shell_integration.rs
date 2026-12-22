@@ -178,7 +178,7 @@ pub fn kind_of(shell: &str) -> ShellKind {
     }
 }
 
-fn write_if_changed(path: &Path, content: &str) -> std::io::Result<()> {
+pub fn write_if_changed(path: &Path, content: &str) -> std::io::Result<()> {
     // Un checkout en Windows puede convertir los saltos de línea a CRLF:
     // bash (Git Bash o WSL) falla con "\r". Siempre se escriben con LF.
     let content = content.replace("\r\n", "\n");

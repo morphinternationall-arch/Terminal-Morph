@@ -6,6 +6,10 @@ import { EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { tags as t } from "@lezer/highlight";
+import { debugKind } from "./debug";
+import { debugExtension } from "./debug-cm";
+
+export { markStopped } from "./debug-cm";
 
 /** Colores tomados de las variables del tema activo, así cambian con él. */
 const theme = EditorView.theme({
@@ -38,6 +42,7 @@ export async function createState(text: string, path: string, onChange: () => vo
   return EditorState.create({
     doc: text,
     extensions: [
+      ...(debugKind(path, null) ? [debugExtension(path)] : []),
       lineNumbers(),
       highlightActiveLineGutter(),
       foldGutter(),

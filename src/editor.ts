@@ -27,6 +27,9 @@ export interface EditorHost {
   /** Correr el archivo (▶): null si no se sabe cómo. */
   runCommand?(path: string): string | null;
   runFile?(path: string): void;
+  /** ¿Se puede depurar el archivo? */
+  canDebug?(path: string): boolean;
+  debugFile?(path: string): void;
 }
 
 export class Editor {
@@ -38,6 +41,8 @@ export class Editor {
   private current: OpenFile | null = null;
   private view: EditorView | null = null;
   private cm: CM | null = null;
+  /** Línea donde está detenido el programa que se depura. */
+  private stop: { path: string; line: number } | null = null;
 
   constructor(parent: HTMLElement, private host: EditorHost) {
     this.el.id = "editor";
@@ -86,6 +91,33 @@ export class Editor {
     this.select(f);
     this.show();
     if (line && this.view) this.cm!.gotoLine(this.view, line, col);
+  }
+
+  /** Agrega un panel debajo del texto (el depurador). */
+  addPanel(el: HTMLElement): void {
+    this.el.append(el);
+  }
+
+  /** Abre el archivo donde se detuvo el programa y marca la línea. */
+  async showStop(path: string, line: number): Promise<void> {
+    const focus = document.activeElement;
+    this.stop = { path, line };
+    await this.open(path, line);
+    // El paso pudo pedirse desde el panel: no se le quita el foco.
+    if (focus instanceof HTMLElement && focus.closest("#debug") && focus.isConnected) focus.focus();
+  }
+
+  clearStop(): void {
+    this.stop = null;
+    if (this.view) this.cm!.markStopped(this.view, null);
+  }
+
+  /** ▶ Depurar: guarda y arranca el archivo visible. */
+  async debugCurrent(): Promise<void> {
+    const f = this.current;
+    if (!f || !this.host.canDebug?.(f.path)) return;
+    if (this.isDirty(f)) await this.save();
+    this.host.debugFile?.(f.path);
   }
 
   show(): void {
@@ -189,6 +221,7 @@ export class Editor {
     } else {
       this.view.setState(f.state);
     }
+    this.cm!.markStopped(this.view, this.stop?.path === f.path ? this.stop.line : null);
     this.renderBar();
   }
 
@@ -249,6 +282,14 @@ export class Editor {
         this.host.runFile?.(path);
       });
     }
+    let debug: HTMLButtonElement | null = null;
+    if (this.current && this.host.canDebug?.(this.current.path)) {
+      debug = document.createElement("button");
+      debug.className = "ed-btn";
+      debug.textContent = "◉ " + t("Depurar");
+      debug.title = t("Guardar y correr paso a paso (F5). Clic a la izquierda de un número de línea (o F9) pone un punto de pausa.");
+      debug.addEventListener("click", () => void this.debugCurrent());
+    }
     const back = document.createElement("button");
     back.className = "ed-btn";
     back.textContent = t("Volver a la terminal");
@@ -256,7 +297,7 @@ export class Editor {
     back.addEventListener("click", () => this.hide());
     const spacer = document.createElement("div");
     spacer.className = "spacer";
-    this.bar.replaceChildren(...tabs, spacer, this.msg, ...(run ? [run] : []), save, back);
+    this.bar.replaceChildren(...tabs, spacer, this.msg, ...(run ? [run] : []), ...(debug ? [debug] : []), save, back);
     this.host.onChange();
   }
 }
