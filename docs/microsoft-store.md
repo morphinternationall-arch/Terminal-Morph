@@ -39,6 +39,8 @@ Si Microsoft no aprueba el segundo, el plan B es subir el paquete `_virtualizado
 
 **Descripción**
 
+> Algunas funciones necesitan programas que se instalan aparte, como Git, Docker, WSL, Claude Code o Codex.
+>
 > Terminal Morph reúne tus consolas en una sola ventana y la deja a tu gusto.
 >
 > Abre PowerShell, CMD, Git Bash o WSL en pestañas y paneles divididos. Al volver a abrir la app encuentras tus pestañas y carpetas como las dejaste.
@@ -47,13 +49,11 @@ Si Microsoft no aprueba el segundo, el plan B es subir el paquete `_virtualizado
 >
 > Para programar incluye explorador y editor de archivos, estado e historial de Git, contenedores de Docker, conexiones SSH, puertos en uso, y botones para correr scripts y pruebas de tus proyectos.
 >
-> El espacio de IA abre sesiones de Claude Code o Codex, si ya los tienes instalados, y te deja revisar cada cambio antes de aceptarlo.
->
-> Algunas funciones necesitan programas que se instalan aparte, como Git, Docker, WSL, Claude Code o Codex.
+> El espacio de IA abre sesiones de Claude Code o Codex, si ya los tienes instalados, y te deja revisar cada cambio antes de aceptarlo. Sus respuestas las genera una IA en vivo y pueden tener errores; para reportar contenido inapropiado, escribe a la página de soporte.
 
 **Características**: Pestañas y paneles divididos · PowerShell, CMD, Git Bash y WSL · 10 temas y editor de temas · Vista de chat · Git, Docker y SSH en el panel lateral · Paleta de comandos y snippets · Español e inglés
 
-**Palabras clave**: terminal, consola, powershell, wsl, ssh, git, programación
+**Palabras clave**: terminal, consola, línea de comandos, programación, desarrollo, pestañas, temas (la tienda no permite nombres de otros productos)
 
 ## Ficha en inglés
 
@@ -61,6 +61,8 @@ Si Microsoft no aprueba el segundo, el plan B es subir el paquete `_virtualizado
 
 **Description**
 
+> Some features need programs installed separately, such as Git, Docker, WSL, Claude Code or Codex.
+>
 > Terminal Morph brings your consoles into one window and lets you make it yours.
 >
 > Open PowerShell, Command Prompt, Git Bash or WSL in tabs and split panes. When you reopen the app, your tabs and folders are back where you left them.
@@ -69,13 +71,13 @@ Si Microsoft no aprueba el segundo, el plan B es subir el paquete `_virtualizado
 >
 > For development, it includes a file explorer and editor, Git status and history, Docker containers, SSH connections, ports in use, and buttons to run your project's scripts and tests.
 >
-> The AI workspace opens Claude Code or Codex sessions, if you already have them installed, and lets you review every change before accepting it.
->
-> Some features need programs installed separately, such as Git, Docker, WSL, Claude Code or Codex.
+> The AI workspace opens Claude Code or Codex sessions, if you already have them installed, and lets you review every change before accepting it. Responses are generated live by AI and may contain mistakes; use the support page to report inappropriate content.
 
 ## Otros datos
 
 - **Categoría**: Herramientas de desarrollo.
+- **Soporte**: `https://github.com/morphinternationall-arch/Terminal-Morph/issues`
+- **IA generativa en vivo**: marca que sí en el envío (política 11.16), por el espacio de IA.
 - **Política de privacidad**: `https://github.com/morphinternationall-arch/Terminal-Morph/blob/main/docs/privacidad.md`
 - **Capturas**: al menos una de 1366 × 768 o más, tomada en Windows. Las de `docs/capturas` son más chicas y no sirven.
 - **Notas para certificación**: `No account needed. Open the app and a PowerShell tab starts automatically. Right-click "+" to open Command Prompt or WSL. Claude Code, Codex, Docker, Git and SSH features are optional and need third-party software.`
