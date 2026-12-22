@@ -13,8 +13,8 @@ $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\terminal-morph.exe'
 $cert = New-SelfSignedCertificate -Type Custom -Subject $id.publisher -KeyUsage DigitalSignature -CertStoreLocation Cert:\CurrentUser\My `
   -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
 $cer = Join-Path $env:TEMP 'morph-pruebas.cer'
-Export-Certificate $cert -FilePath $cer | Out-Null
-Import-Certificate $cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
 
 function Instalar($exe, $nombre) {
   $p = Join-Path $raiz "target\msix\$nombre.msix"
