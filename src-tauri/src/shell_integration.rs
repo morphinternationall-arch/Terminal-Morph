@@ -435,6 +435,11 @@ mod windows_reales {
     #[ignore = "la corre msstore/probar.ps1 dentro del paquete"]
     fn sonda_appdata() {
         println!("SONDA paquete={}", crate::system::is_store_app());
+        // Control: lo que escribe la propia app (no un shell) sí se desvía si el
+        // paquete está virtualizado. Sin esto, la prueba no demostraría nada.
+        let propia = Path::new(&std::env::var("APPDATA").unwrap()).join("MorphSondaApp");
+        std::fs::create_dir_all(&propia).unwrap();
+        std::fs::write(propia.join("app.txt"), "x").unwrap();
         escribir("cmd.exe", &["mkdir \"%APPDATA%\\MorphSonda\"\r", "echo x> \"%APPDATA%\\MorphSonda\\cmd.txt\"\r", "reg add HKCU\\Software\\MorphSonda /v cmd /d x /f\r"]);
         escribir("powershell.exe", &["mkdir \"$env:LOCALAPPDATA\\MorphSonda\"\r", "cmd /c \"echo x> %LOCALAPPDATA%\\MorphSonda\\nieto.txt\"\r"]);
     }

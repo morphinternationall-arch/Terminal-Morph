@@ -33,7 +33,7 @@ try {
   if ($LASTEXITCODE) { throw 'No compilaron las pruebas' }
   $pruebas = $lineas | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.executable -and $_.profile.test } | Select-Object -Last 1 -ExpandProperty executable
   Instalar $pruebas 'pruebas' | Out-Host
-  $sondas = @("$env:APPDATA\MorphSonda", "$env:LOCALAPPDATA\MorphSonda", 'HKCU:\Software\MorphSonda')
+  $sondas = @("$env:APPDATA\MorphSonda", "$env:LOCALAPPDATA\MorphSonda", "$env:APPDATA\MorphSondaApp", 'HKCU:\Software\MorphSonda')
   $sondas | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force
   & $alias windows_reales --nocapture --test-threads=1 | Out-Host
   if ($LASTEXITCODE) { $fallas += 'shells dentro del paquete' }
@@ -45,6 +45,12 @@ try {
     Write-Host "RESULTADO escritura real ${r}: $ok"
     if (-not $ok) { $fallas += "escritura desviada: $r" }
   }
+
+  # Control: la propia app sí debe quedar desviada solo en la versión virtualizada.
+  $real = Test-Path "$env:APPDATA\MorphSondaApp\app.txt"
+  $privada = Test-Path "$env:LOCALAPPDATA\Packages\$((Get-AppxPackage $id.name).PackageFamilyName)\LocalCache\Roaming\MorphSondaApp\app.txt"
+  Write-Host "RESULTADO control: virtualizado=$Virtualizado real=$real privada=$privada"
+  if ($real -eq [bool]$Virtualizado) { $fallas += 'el control no salió como se esperaba' }
 
   # 2. La app de verdad: abre, crea su ventana y sigue viva.
   $pkg = Instalar (Join-Path $raiz 'target\release\terminal-morph.exe') 'app'
