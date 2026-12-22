@@ -9,7 +9,7 @@ import { ChatLog } from "./chat";
 import { Composer } from "./composer";
 import { fontStack, type Settings } from "./settings";
 import { inputTextStyle, resolveTheme, terminalTheme } from "./themes";
-import { isCmdShell, isPasswordPrompt, parseOsc7, tools } from "./tools";
+import { clearLineKeys, isCmdShell, isPasswordPrompt, parseOsc7, stripClearLine, tools } from "./tools";
 
 /** Un comando que corrió en el panel (según las marcas del shell). */
 export interface CommandRecord {
@@ -92,7 +92,20 @@ export class Pane {
 
   /** El shell no avisa el inicio de cada comando (cmd): lo marca la app. */
   private get noPreexec(): boolean {
-    return isCmdShell(this.shell || this.settings.shell);
+    return isCmdShell(this.activeShell);
+  }
+
+  /** Shell con el que arrancó el panel (cambiar el de Ajustes no afecta a los abiertos). */
+  private startedShell: string | null = null;
+
+  private get activeShell(): string {
+    return this.startedShell ?? (this.shell || this.settings.shell);
+  }
+
+  /** Teclas que borran lo que haya escrito en la línea, según lo que esté leyendo el teclado. */
+  clearLine(): string {
+    // Con un programa abierto (claude, un REPL…) el que lee ya no es el shell: Ctrl+U, como siempre.
+    return this.running ? "\x15" : clearLineKeys(this.activeShell);
   }
   /** Carpeta actual, según avisa el shell (OSC 7) en cada prompt. */
   cwd: string | null = null;
@@ -146,8 +159,8 @@ export class Pane {
           if (this.ptyId === null) return;
           // cmd no avisa cuándo empieza un comando: lo marcamos nosotros con
           // el salto de línea que sigue al Enter (ver onOutput).
-          if (this.noPreexec && !this.running && d.endsWith("\r") && d.trim()) {
-            this.synthCmd = d.slice(0, -1);
+          if (this.noPreexec && !this.running && d.endsWith("\r") && stripClearLine(d).trim()) {
+            this.synthCmd = stripClearLine(d.slice(0, -1));
             // Si la consola redibuja sin salto de línea, se marca igual al poco rato.
             clearTimeout(this.synthTimer);
             this.synthTimer = window.setTimeout(() => this.flushSynth(), 300);
@@ -165,10 +178,11 @@ export class Pane {
             }, 700);
           }
         },
+        clearLine: () => this.clearLine(),
         running: () => this.running,
         handoff: (text, key) => {
           this.setRaw(true);
-          if (this.ptyId !== null) backend.write(this.ptyId, "\x15" + text + key);
+          if (this.ptyId !== null) backend.write(this.ptyId, this.clearLine() + text + key);
           this.term.focus();
         },
         cwdLabel: () => this.cwdLabel(),
@@ -336,13 +350,14 @@ export class Pane {
       // Lo que había en la pestaña archivada, atenuado, antes del shell nuevo.
       this.term.write(`\x1b[2m${history.replace(/[\x00-\x09\x0b-\x1f\x7f\x9b]/g, "").replace(/\n/g, "\r\n")}\x1b[0m\r\n\x1b[2m── ${t("reabierta")} ──\x1b[0m\r\n`);
     }
+    this.startedShell = this.shell || this.settings.shell;
     try {
       this.ptyId = await backend.spawn(this.term.cols, this.term.rows, (d) => this.onOutput(d), {
         cwd: cwd ?? undefined,
         highlight: this.settings.highlightInput,
         underline: this.settings.underlineInput,
         inputColor: this.settings.inputColor,
-        shell: this.shell || this.settings.shell || undefined,
+        shell: this.startedShell || undefined,
         autoEnv: this.settings.autoEnv,
       });
       if (this.disposed) backend.kill(this.ptyId);
@@ -572,8 +587,7 @@ export class Pane {
 
   /** Vuelve a escribir un comando del chat en el prompt (sin ejecutarlo). */
   private rerun(cmd: string): void {
-    // Ctrl+U borra lo que hubiera escrito antes.
-    this.input("\x15" + cmd);
+    this.input(this.clearLine() + cmd);
   }
 
   /** Texto del panel (burbujas del chat y pantalla) para archivarlo. */
@@ -610,7 +624,7 @@ export class Pane {
   input(data: string): void {
     // En el campo de texto, lo que no se ejecuta solo se escribe en el campo.
     if (this.composing && !this.running && !/[\r\n]/.test(data)) {
-      this.composer.set(data.replace(/^\x15/, ""));
+      this.composer.set(stripClearLine(data));
       return;
     }
     if (this.ptyId !== null) backend.write(this.ptyId, data);

@@ -156,6 +156,28 @@ export function isCmdShell(shell: string): boolean {
   return /(^|[\\/])cmd(\.exe)?$/i.test(shell.trim());
 }
 
+/** Ctrl+U: borra la línea en bash, zsh, fish, nu y en PowerShell de Mac y Linux. */
+const CTRL_U = "\x15";
+/** Ctrl+Inicio: lo mismo en cmd y PowerShell de Windows, donde Ctrl+U no borra y se escribe como un carácter más. */
+const CTRL_HOME = "\x1b[1;5H";
+
+/**
+ * Teclas que borran lo que hubiera en la línea antes de escribir un comando.
+ * Dependen del shell del panel y no solo del sistema: WSL y Git Bash corren en
+ * Windows pero usan bash. `shell` vacío = el del sistema (PowerShell en Windows).
+ */
+export function clearLineKeys(shell: string, windows = isWindows): string {
+  if (!windows) return CTRL_U;
+  const s = shell.trim();
+  return !s || isCmdShell(s) || /(^|[\\/])(powershell|pwsh)(\.exe)?$/i.test(s) ? CTRL_HOME : CTRL_U;
+}
+
+/** Quita del principio las teclas de `clearLineKeys`, sean del shell que sean. */
+export function stripClearLine(data: string): string {
+  for (const k of [CTRL_U, CTRL_HOME]) if (data.startsWith(k)) return data.slice(k.length);
+  return data;
+}
+
 export function parseOsc7(data: string): string | null {
   const m = /^file:\/\/[^/]*(\/.*)$/.exec(data);
   if (!m) return null;
