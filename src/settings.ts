@@ -28,6 +28,8 @@ export interface Settings {
   autoEnv: boolean;
   /** Formatear con el formateador del proyecto al guardar en el editor. */
   formatOnSave: boolean;
+  /** Sugerencias y errores del editor (Python, JS y TS). */
+  suggestions: boolean;
   language: Lang;
   customThemes: CustomTheme[];
   /** Opacidad del fondo (solo macOS), 0.5–1. */
@@ -72,6 +74,7 @@ export const DEFAULT_SETTINGS: Settings = {
   chatView: false,
   autoEnv: true,
   formatOnSave: true,
+  suggestions: true,
   language: detectLang(),
   customThemes: [],
   opacity: 1,
@@ -122,6 +125,7 @@ export function sanitize(raw: unknown): Settings {
   if (typeof r.chatView === "boolean") s.chatView = r.chatView;
   if (typeof r.autoEnv === "boolean") s.autoEnv = r.autoEnv;
   if (typeof r.formatOnSave === "boolean") s.formatOnSave = r.formatOnSave;
+  if (typeof r.suggestions === "boolean") s.suggestions = r.suggestions;
   const num = (v: unknown, lo: number, hi: number, step: number, f: number) =>
     typeof v === "number" && Number.isFinite(v) ? clamp(Math.round(v / step) * step, lo, hi) : f;
   s.opacity = num(r.opacity, 0.5, 1, 0.05, s.opacity);
