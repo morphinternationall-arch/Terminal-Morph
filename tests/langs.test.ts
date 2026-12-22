@@ -194,3 +194,53 @@ describe("Java, Kotlin y C#", () => {
     expect(refs("e: file:///srv/a/App.kt:3:5 Unresolved reference")).toEqual([["/srv/a/App.kt", 3, 5]]);
   });
 });
+
+describe("C, C++ y Swift", () => {
+  it("CTest: busca el error en lo que imprimió la prueba", () => {
+    const p = proyecto("ctest", "c", { cmake_dir: "build" });
+    const r = parseTestResults(salida("ctest.json"), p)!;
+    expect(resumen(r)).toEqual([1, 2, 0]);
+    expect(fallas(r)).toEqual([
+      ["suma", "/srv/c/tests/suma_test.cpp", 3, "int main(): Assertion `1 + 1 == 3' failed."],
+      ["muere", "", undefined, "SEGFAULT"],
+    ]);
+    expect(testCommand(p, "/tmp/r.xml", r, false)).toBe("cmake -B build && cmake --build build && ctest --test-dir build --rerun-failed --output-on-failure --output-junit /tmp/r.xml");
+    expect(testCommand(p, "r.xml", null, true)).toBe("cmake -B build; if ($?) { cmake --build build; if ($?) { ctest --test-dir build -C Debug --output-on-failure --output-junit r.xml } }");
+    const uno = (out: string) => fallas(parseTestResults(JSON.stringify({ reports: [`<testsuite><testcase name="x" status="fail"><failure message="Failed"/><system-out>${out}</system-out></testcase></testsuite>`], sources: ["/srv/c/t/a.cpp"] }), p)!)[0];
+    expect(uno("/srv/c/t/a.cpp:12: Failure\nExpected equality of these values:\n  1\n")).toEqual(["x", "/srv/c/t/a.cpp", 12, "Expected equality of these values:"]);
+    expect(uno("Assertion failed: (1 == 2), function main, file a.cpp, line 3.")).toEqual(["x", "/srv/c/t/a.cpp", 3, "Assertion failed: (1 == 2), function main"]);
+  });
+
+  it("Swift: XCTest y Swift Testing en la misma corrida", () => {
+    const p = proyecto("swift", "sw");
+    const r = parseTestResults(salida("swift.json"), p)!;
+    expect(resumen(r)).toEqual([2, 5, 2]);
+    const dir = "/srv/sw/Tests/CalcTests/";
+    expect(fallas(r)).toEqual([
+      ["ViejaTests.testLanza", "", undefined, 'threw error "Error Domain=boom Code=1 "(null)""'],
+      ["ViejaTests.testMal", dir + "ViejaTests.swift", 7, 'XCTAssertEqual failed: ("2") is not equal to ("3")'],
+      ["datos(n:)", dir + "NuevaTests.swift", 10, "(n → 2) == 1"],
+      ["con nombre", dir + "NuevaTests.swift", 9, "adentro"],
+      ["mal()", dir + "NuevaTests.swift", 7, "(suma(1, 1) → 2) == 3"],
+    ]);
+    const f = r.failures.filter((x) => /[mM]al/.test(x.name));
+    expect(testCommand(p, "/tmp/r.txt", { ...r, failures: f }, false)).toBe("swift test --filter 'ViejaTests[./]testMal|[./]mal\\(' 2>&1 | tee /tmp/r.txt");
+    // Una con nombre propio no se puede filtrar: se corren todas.
+    expect(testCommand(p, "/tmp/r.txt", r, false)).toBe("swift test 2>&1 | tee /tmp/r.txt");
+    // En macOS los nombres vienen como en Objective-C.
+    const mac = "/p/T.swift:4: error: -[CalcTests.ViejaTests testMal] : XCTAssertTrue failed\nTest Case '-[CalcTests.ViejaTests testMal]' failed (0.002 seconds).\n";
+    expect(fallas(parseTestResults(JSON.stringify({ reports: [mac], sources: [] }), p)!)).toEqual([["ViejaTests.testMal", "/p/T.swift", 4, "XCTAssertTrue failed"]]);
+  });
+
+  it("corre archivos", () => {
+    const base = { root: "/p", node_pm: null, python_pm: null };
+    const cm = (n: string, detail: string) => ({ source: "cmake", name: n, command: `cmake -B build && cmake --build build --target ${n} && ./build/${n}`, detail });
+    const cpp = { ...base, langs: ["cpp"], scripts: [cm("a", "src/a.cpp util.cpp"), cm("b", "src/b.cpp")] };
+    expect(runFileCommand("/p/src/b.cpp", cpp, false)).toMatch(/\.\/build\/b$/);
+    expect(runFileCommand("/p/src/otro.cpp", cpp, false)).toBeNull();
+    expect(runFileCommand("/x/hola.c", null, false)).toBe("cc /x/hola.c -o /tmp/hola.morph && /tmp/hola.morph");
+    const swift = { ...base, langs: ["swift"], scripts: [{ source: "swift", name: "run", command: "swift run", detail: "" }] };
+    expect(runFileCommand("/p/Sources/app/main.swift", swift, false)).toBe("swift run");
+    expect(runFileCommand("/x/hola.swift", null, false)).toBe("swift /x/hola.swift");
+  });
+});

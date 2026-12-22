@@ -21,6 +21,8 @@ pub struct Found {
     pub cargo_root: Option<String>,
     /// Cómo se llama a Maven o Gradle en el proyecto (./gradlew, mvn…).
     pub build: Option<String>,
+    /// Carpeta donde compila CMake.
+    pub cmake_dir: Option<String>,
 }
 
 impl Found {
@@ -52,6 +54,10 @@ pub fn scan(root: &Path) -> Found {
     php(root, &mut f);
     ruby(root, &mut f);
     crate::jvm_dotnet::scan(root, &mut f);
+    crate::native::scan(root, &mut f);
+    if !f.langs.is_empty() {
+        crate::native::xcode(root, &mut f);
+    }
     f
 }
 
@@ -393,7 +399,7 @@ pub fn pick_formatter(file: &Path, ext: &str, root: &Path, path_dirs: &[PathBuf]
             // Sale con 1 si quedan avisos que no son de formato.
             Some(Formatter { ok: vec![0, 1], ..Formatter::stdin(prog, args) })
         }
-        _ => crate::jvm_dotnet::pick_formatter(file, ext, root, path_dirs),
+        _ => crate::jvm_dotnet::pick_formatter(file, ext, root, path_dirs).or_else(|| crate::native::pick_formatter(file, ext, root, path_dirs)),
     }
 }
 

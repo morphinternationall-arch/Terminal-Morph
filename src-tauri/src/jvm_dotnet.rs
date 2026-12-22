@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const MARKERS: [&str; 6] = ["pom.xml", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "global.json"];
 
-fn has_ext(p: &Path, exts: &[&str]) -> bool {
+pub fn has_ext(p: &Path, exts: &[&str]) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
@@ -64,8 +64,13 @@ fn tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     Some(rest.split_once(&format!("</{name}>"))?.0.trim())
 }
 
+/// Valor entre comillas después de `key` (`name: "Tienda"`).
+pub fn tag_quoted(text: &str, key: &str) -> Option<String> {
+    text.split_once(key)?.1.trim_start().strip_prefix('"')?.split('"').next().map(String::from)
+}
+
 /// Recorre carpetas hasta `depth` niveles, sin las de dependencias ni las ocultas.
-fn walk(dir: &Path, depth: usize, visit: &mut dyn FnMut(&Path) -> bool) {
+pub fn walk(dir: &Path, depth: usize, visit: &mut dyn FnMut(&Path) -> bool) {
     for p in entries(dir) {
         let n = base(&p);
         if n.starts_with('.') || n == "node_modules" {
@@ -300,6 +305,9 @@ fn collect(root: &Path, kind: &str, out: &Path, since: SystemTime) -> Reports {
     let mut sources = vec![];
     if kind == "dotnet" {
         files = entries(out).into_iter().filter(|p| has_ext(p, &["trx"])).collect();
+    } else if kind == "ctest" || kind == "swift" {
+        files.push(out.to_path_buf());
+        sources = crate::native::sources(root, kind);
     } else {
         // Maven: target/surefire-reports; Gradle: build/test-results/test.
         let folder = if kind == "maven" { "target" } else { "build" };
@@ -331,7 +339,7 @@ fn collect(root: &Path, kind: &str, out: &Path, since: SystemTime) -> Reports {
             fresh && budget.checked_sub(m.len()).map(|b| budget = b).is_some()
         })
         .filter_map(|p| std::fs::read(p).ok())
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .map(|b| crate::devtools::decode_result(&b))
         .collect();
     Reports { reports, sources }
 }

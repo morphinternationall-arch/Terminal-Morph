@@ -1,0 +1,8 @@
+{
+ "reports": [
+  "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuite name=\"Linux-c++\"\n\ttests=\"3\"\n\tfailures=\"2\"\n\tdisabled=\"0\"\n\tskipped=\"0\"\n\thostname=\"vm\"\n\ttime=\"0\"\n\ttimestamp=\"2026-12-22T06:04:15\"\n\t>\n\t<testcase name=\"suma\" classname=\"suma\" time=\"0.0026951\" status=\"fail\">\n\t\t<failure message=\"Subprocess aborted\"/>\n\t\t<properties/>\n\t\t<system-out>suma_test: /srv/c/tests/suma_test.cpp:3: int main(): Assertion `1 + 1 == 3' failed.\n</system-out>\n\t</testcase>\n\t<testcase name=\"ok\" classname=\"ok\" time=\"0.0021069\" status=\"run\">\n\t\t<properties/>\n\t\t<system-out></system-out>\n\t</testcase>\n\t<testcase name=\"muere\" classname=\"muere\" time=\"0.00197768\" status=\"fail\">\n\t\t<failure message=\"SEGFAULT\"/>\n\t\t<properties/>\n\t\t<system-out></system-out>\n\t</testcase>\n</testsuite>\n"
+ ],
+ "sources": [
+  "/srv/c/tests/suma_test.cpp"
+ ]
+}

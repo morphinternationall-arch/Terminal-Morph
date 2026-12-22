@@ -1,7 +1,7 @@
 //! Herramientas para programar: los scripts del proyecto (npm, pnpm, yarn,
 //! bun, deno, make, just y Python) y las versiones de Node y Python que pide,
 //! leídos de sus archivos sin ejecutar nada. Go, Rust, PHP y Ruby están en `langs`;
-//! Java, Kotlin y C#, en `jvm_dotnet`.
+//! Java, Kotlin y C#, en `jvm_dotnet`; C, C++ y Swift, en `native`.
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ pub struct Script {
 /// Una versión que el proyecto pide (Node 22 en .nvmrc, Python ≥3.11…).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Runtime {
-    /// "node", "python", "go", "rust", "php", "ruby", "java" o "dotnet".
+    /// "node", "python", "go", "rust", "php", "ruby", "java", "dotnet" o "swift".
     pub kind: String,
     pub version: String,
     /// Archivo donde lo dice.
@@ -43,14 +43,17 @@ pub struct ProjectInfo {
     pub scripts: Vec<Script>,
     pub runtimes: Vec<Runtime>,
     /// Con qué se corren las pruebas: vitest, jest, pytest, go, cargo, phpunit,
-    /// pest, rspec, rails, minitest, maven, gradle o dotnet.
+    /// pest, rspec, rails, minitest, maven, gradle,
+    /// dotnet, ctest o swift.
     pub test_kind: Option<String>,
-    /// Otros lenguajes del proyecto: go, rust, php, ruby, java, kotlin, csharp, fsharp.
+    /// Otros lenguajes del proyecto: go, rust, php, ruby, java, kotlin, csharp,
+    /// fsharp, cpp (C y C++), swift.
     pub langs: Vec<String>,
     pub go_module: Option<String>,
     pub cargo_root: Option<String>,
     /// Cómo se llama a Maven o Gradle en el proyecto.
     pub build: Option<String>,
+    pub cmake_dir: Option<String>,
 }
 
 const MARKERS: [&str; 17] = [
@@ -86,8 +89,8 @@ pub fn find_root(dir: &Path, home: Option<&Path>) -> Option<PathBuf> {
         if Some(cur) == home || cur.parent().is_none() {
             return None;
         }
-        if MARKERS.iter().chain(&crate::langs::MARKERS).chain(&crate::jvm_dotnet::MARKERS).any(|m| cur.join(m).is_file()) || crate::jvm_dotnet::is_dotnet(cur) {
-            return Some(crate::jvm_dotnet::lift(cur.to_path_buf(), home));
+        if MARKERS.iter().chain(&crate::langs::MARKERS).chain(&crate::jvm_dotnet::MARKERS).chain(&crate::native::MARKERS).any(|m| cur.join(m).is_file()) || crate::jvm_dotnet::is_dotnet(cur) {
+            return Some(crate::native::lift(crate::jvm_dotnet::lift(cur.to_path_buf(), home), home));
         }
         if cur.join(".git").exists() {
             return None;
@@ -517,7 +520,7 @@ pub fn scan(dir: &Path, home: Option<&Path>) -> Option<ProjectInfo> {
     }
 
     let name = name.unwrap_or_else(|| root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-    Some(ProjectInfo { root: root.to_string_lossy().into_owned(), name, node_pm, python_pm, venv, venv_python, scripts, runtimes, test_kind, langs: more.langs, go_module: more.go_module, cargo_root: more.cargo_root, build: more.build })
+    Some(ProjectInfo { root: root.to_string_lossy().into_owned(), name, node_pm, python_pm, venv, venv_python, scripts, runtimes, test_kind, langs: more.langs, go_module: more.go_module, cargo_root: more.cargo_root, build: more.build, cmake_dir: more.cmake_dir })
 }
 
 /// Lo que hay para programar en la carpeta (o en la del proyecto que la contiene).
@@ -547,7 +550,7 @@ pub fn temp_result_path(name: String) -> Result<String, String> {
 
 /// Texto que dejó una corrida de pruebas. PowerShell 5 guarda con `tee` en
 /// UTF-16, así que se convierte; lo que no sea UTF-8 válido no estorba.
-fn decode_result(bytes: &[u8]) -> String {
+pub fn decode_result(bytes: &[u8]) -> String {
     let utf16 = |f: fn([u8; 2]) -> u16| String::from_utf16_lossy(&bytes[2..].chunks_exact(2).map(|c| f([c[0], c[1]])).collect::<Vec<_>>());
     match bytes {
         [0xff, 0xfe, ..] => utf16(u16::from_le_bytes),
@@ -755,7 +758,7 @@ pub fn format_text(path: String, text: String) -> Result<Option<String>, String>
     let _ = writer.join();
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     // En PHP el programa es php y el formateador, su primer argumento.
-    let tool = if in_place { args.first().map(PathBuf::from) } else { None }.unwrap_or(prog);
+    let tool = if in_place && prog.file_stem().is_some_and(|n| n == "php") { args.first().map(PathBuf::from) } else { None }.unwrap_or(prog);
     let name = tool.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     if !out.status.code().is_some_and(|c| ok.contains(&c)) {
         let err = String::from_utf8_lossy(if out.stderr.trim_ascii().is_empty() { &out.stdout } else { &out.stderr });

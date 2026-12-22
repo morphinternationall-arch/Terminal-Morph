@@ -13,9 +13,9 @@ export interface ProjectInfo {
   venv_python: string | null;
   scripts: Script[];
   runtimes: Runtime[];
-  /** Con qué se corren las pruebas: vitest, jest, pytest, go, cargo, phpunit, pest, rspec, rails, minitest, maven, gradle o dotnet. */
+  /** Con qué se corren las pruebas: vitest, jest, pytest, go, cargo, phpunit, pest, rspec, rails, minitest, maven, gradle, dotnet, ctest o swift. */
   test_kind: string | null;
-  /** Otros lenguajes del proyecto: go, rust, php, ruby, java, kotlin, csharp, fsharp. */
+  /** Otros lenguajes del proyecto: go, rust, php, ruby, java, kotlin, csharp, fsharp, cpp (C y C++), swift. */
   langs: string[];
   /** Ruta del módulo de Go, para ubicar los archivos de cada paquete. */
   go_module: string | null;
@@ -23,10 +23,12 @@ export interface ProjectInfo {
   cargo_root: string | null;
   /** Cómo se llama a Maven o Gradle en el proyecto (./gradlew, mvn…). */
   build: string | null;
+  /** Carpeta donde compila CMake. */
+  cmake_dir: string | null;
 }
 
 /** Nombre de cada lenguaje para mostrar. */
-export const LANG_NAMES: Record<string, string> = { js: "JS", py: "Python", node: "Node", python: "Python", go: "Go", rust: "Rust", php: "PHP", ruby: "Ruby", java: "Java", kotlin: "Kotlin", csharp: "C#", fsharp: "F#", dotnet: ".NET" };
+export const LANG_NAMES: Record<string, string> = { js: "JS", py: "Python", node: "Node", python: "Python", go: "Go", rust: "Rust", php: "PHP", ruby: "Ruby", java: "Java", kotlin: "Kotlin", csharp: "C#", fsharp: "F#", dotnet: ".NET", cpp: "C/C++", swift: "Swift" };
 
 const demoProject: ProjectInfo = {
   root: "/demo",
@@ -47,6 +49,7 @@ const demoProject: ProjectInfo = {
   go_module: null,
   cargo_root: null,
   build: null,
+  cmake_dir: null,
 };
 
 const demoResults = JSON.stringify({
@@ -121,7 +124,7 @@ export interface FileRef {
   col?: number;
 }
 
-const EXT = "(?:[cm]?[jt]sx?|py|pyi|ipynb|rs|go|rb|php|java|kts?|gradle|groovy|swift|c|cc|cpp|h|hpp|cs|fs|csproj|vue|svelte|astro|json5?|jsonc|ya?ml|toml|md|mdx|css|scss|sass|less|html?|sh|zsh|bash|ps1|sql|prisma|graphql|gql|lua|exs?|dart|txt|env|lock|cfg|ini)";
+const EXT = "(?:[cm]?[jt]sx?|py|pyi|ipynb|rs|go|rb|php|java|kts?|gradle|groovy|swift|c|cc|cpp|cxx|h|hh|hpp|mm?|cs|fs|csproj|vue|svelte|astro|json5?|jsonc|ya?ml|toml|md|mdx|css|scss|sass|less|html?|sh|zsh|bash|ps1|sql|prisma|graphql|gql|lua|exs?|dart|txt|env|lock|cfg|ini)";
 // ruta (absoluta, ~/, ./, ../ o relativa con carpetas) + :línea:col o (línea,col); PHP: (línea) y "on line N"; Maven: :[línea,col]; .NET: ":line N"
 const PATH_RE = new RegExp(
   `(?:file://)?((?:[A-Za-z]:[\\\\/]|~[\\\\/]|\\.{1,2}[\\\\/]|[\\\\/])?(?:[\\w@.+\\-]+[\\\\/])*[\\w@+\\-][\\w@.+\\-]*\\.${EXT})(?::(\\d+)(?::(\\d+))?|:?[(\\[](\\d+)(?:,\\s?(\\d+))?[)\\]]|(?: on |:)line (\\d+))?(?![\\w\\\\/])`,
@@ -199,12 +202,12 @@ const railsBin = (windows: boolean) => (windows ? "ruby bin/rails" : "bin/rails"
 /** Extensión del archivo de resultados de cada herramienta. */
 export function resultExt(kind: string | null): string {
   if (kind === "dotnet") return "trx"; // una carpeta con un archivo por proyecto
-  if (["pytest", "phpunit", "pest"].includes(kind ?? "")) return "xml";
-  return ["go", "cargo", "rails", "minitest"].includes(kind ?? "") ? "txt" : "json";
+  if (["pytest", "phpunit", "pest", "ctest"].includes(kind ?? "")) return "xml";
+  return ["go", "cargo", "rails", "minitest", "swift"].includes(kind ?? "") ? "txt" : "json";
 }
 
-/** Maven, Gradle y .NET dejan varios archivos de resultados en vez de uno. */
-const manyReports = (kind: string | null) => ["maven", "gradle", "dotnet"].includes(kind ?? "");
+/** Dejan varios archivos de resultados, o necesitan la lista del código para ubicar los errores. */
+const manyReports = (kind: string | null) => ["maven", "gradle", "dotnet", "ctest", "swift"].includes(kind ?? "");
 
 const unique = <T,>(v: T[]) => [...new Set(v)];
 const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
@@ -216,7 +219,7 @@ const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
  * anterior, para repetir solo lo que falló.
  */
 export function testCommand(
-  p: Pick<ProjectInfo, "test_kind" | "node_pm" | "python_pm" | "root"> & Partial<Pick<ProjectInfo, "build">>,
+  p: Pick<ProjectInfo, "test_kind" | "node_pm" | "python_pm" | "root"> & Partial<Pick<ProjectInfo, "build" | "cmake_dir">>,
   out: string,
   failed: Pick<TestResults, "failedFiles" | "failures"> | null = null,
   windows = isWin,
@@ -274,6 +277,16 @@ export function testCommand(
       const tasks = mods ? [...mods].map(([m, ids]) => `${m}cleanTest ${m}test ${ids.map((id) => `--tests ${q(id)}`).join(" ")}`).join(" ") : "cleanTest test";
       return `${p.build ?? "gradle"} ${tasks} --continue`;
     }
+    case "ctest": {
+      const dir = q(p.cmake_dir ?? "build");
+      // En Windows Visual Studio compila varias configuraciones, y hay que decir cuál.
+      const run = `ctest --test-dir ${dir}${windows ? " -C Debug" : ""}${failed ? " --rerun-failed" : ""} --output-on-failure --output-junit ${q(out)}`;
+      return chain([`cmake -B ${dir}`, `cmake --build ${dir}`, run], windows);
+    }
+    case "swift": {
+      const ids = unique((failed?.failures ?? []).map((f) => f.id ?? ""));
+      return `swift test${ids.length && ids.every(Boolean) ? ` --filter ${q(ids.join("|"))}` : ""}${windows ? "" : " 2>&1"}${tee}`;
+    }
     case "dotnet": {
       const ids = unique((failed?.failures ?? []).map((f) => f.id ?? ""));
       const only = ids.length && ids.every(Boolean) ? ` --filter ${q(ids.map((id) => `FullyQualifiedName~${id.replace("#", ".")}`).join("|"))}` : "";
@@ -283,6 +296,9 @@ export function testCommand(
       return null;
   }
 }
+
+/** Un comando tras otro, si el anterior salió bien (PowerShell 5 no tiene &&). */
+const chain = (cmds: string[], windows: boolean) => (windows ? cmds.reduceRight((rest, c) => `${c}; if ($?) { ${rest} }`) : cmds.join(" && "));
 
 /** Nombre que se puede escribir como método en un filtro (los de Kotlin pueden traer espacios). */
 const isIdent = (s: string) => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(s);
@@ -332,6 +348,10 @@ export function parseTestResults(text: string, p: Pick<ProjectInfo, "test_kind" 
       return parseJvmReports(text);
     case "dotnet":
       return parseTrxReports(text);
+    case "ctest":
+      return parseCtest(text, p.root);
+    case "swift":
+      return parseSwiftTest(text, p.root);
     default:
       return parseJestJson(text);
   }
@@ -699,6 +719,91 @@ export function parseJvmReports(text: string): TestResults | null {
   return results(passed, skipped, seconds, failures);
 }
 
+/** Ruta completa de un archivo del que solo se sabe el nombre o el final de la ruta. */
+const locate = (path: string, sources: string[], root: string) => (/[\\/]/.test(path) ? absIn(root, path) : (sources.find((s) => s.endsWith("/" + path)) ?? ""));
+
+/** JUnit de CTest: el error está en lo que imprimió cada prueba (assert, GoogleTest, Catch2…). */
+export function parseCtest(text: string, root: string): TestResults | null {
+  const data = readReports(text);
+  if (!data || !/<testsuite/.test(data.reports[0])) return null;
+  let passed = 0;
+  let skipped = 0;
+  let seconds = 0;
+  const failures: TestFailure[] = [];
+  for (const m of data.reports[0].matchAll(CASE_RE)) {
+    const a = attrs(m[1]);
+    const body = m[2] ?? "";
+    seconds += Number(a.time) || 0;
+    if (a.status === "run") passed++;
+    else if (a.status !== "fail") skipped++;
+    else {
+      const lines = noAnsi(cdata(/<system-out>([\s\S]*?)<\/system-out>/.exec(body)?.[1] ?? "")).split("\n");
+      const why = attrs(BAD_RE.exec(body)?.[2] ?? "").message ?? "";
+      let at: { path: string; line?: number } | undefined;
+      let message = "";
+      for (const [i, l] of lines.entries()) {
+        // assert en macOS: "Assertion failed: (x), function main, file a.cpp, line 3."
+        const mac = /^(.*), file (\S+), line (\d+)/.exec(l);
+        const ref = mac ? null : findFileRefs(l).find((r) => r.line);
+        if (!mac && !ref) continue;
+        at = mac ? { path: mac[2], line: Number(mac[3]) } : ref!;
+        const rest = mac ? mac[1] : l.slice(ref!.end).replace(/^[:\s]+/, "");
+        // GoogleTest y Catch2 ponen el detalle en la línea siguiente.
+        message = /^(Failure|FAILED:?|error:?)?$/i.test(rest) ? firstLine(lines.slice(i + 1).join("\n")) : firstLine(rest);
+        break;
+      }
+      failures.push({ name: a.name ?? "", file: at ? locate(at.path, data.sources, root) : "", line: at?.line, message: message || firstLine(lines.join("\n")) || why });
+    }
+  }
+  return results(passed, skipped, seconds, failures);
+}
+
+/** Salida de `swift test`: XCTest y Swift Testing, que pueden ir en la misma corrida. */
+export function parseSwiftTest(text: string, root: string): TestResults | null {
+  const data = readReports(text);
+  if (!data) return null;
+  const lines = noAnsi(data.reports[0]).split("\n");
+  let passed = 0;
+  let skipped = 0;
+  let seconds = 0;
+  let seen = false;
+  const issues = new Map<string, { file: string; line?: number; message: string }>();
+  const failures: TestFailure[] = [];
+  // En macOS "-[CalcTests.SumaTests testMal]"; en Linux "SumaTests.testMal".
+  const xc = (s: string) => s.replace(/^-\[(?:[^\s\]]*\.)?([^\s.\]]+) ([^\]]+)\]$/, "$1.$2");
+  const note = (name: string, path: string, line: string, message: string) => {
+    if (!issues.has(name)) issues.set(name, { file: path.startsWith("<") ? "" : locate(path, data.sources, root), line: Number(line) || undefined, message });
+  };
+  for (const [i, l] of lines.entries()) {
+    let m: RegExpExecArray | null;
+    if ((m = /^(.+?):(\d+): error: (-\[.+?\]|\S+) : (.*)$/.exec(l))) note(xc(m[3]), m[1], m[2], firstLine(m[4]).replace(/ -$/, ""));
+    else if ((m = /^Test Case '(.+)' (passed|failed|skipped) \(([\d.]+) seconds\)/.exec(l))) {
+      seen = true;
+      seconds += Number(m[3]);
+      if (m[2] === "passed") passed++;
+      else if (m[2] === "skipped") skipped++;
+      else {
+        const name = xc(m[1]);
+        failures.push({ name, ...(issues.get(name) ?? { file: "", message: "" }), id: name.split(".").map(reEscape).join("[./]") });
+      }
+    } else if ((m = /^\S+\s+Test run with .* after ([\d.]+) seconds/.exec(l))) {
+      seen = true;
+      seconds += Number(m[1]);
+    } else if ((m = /^\S+\s+Test (.+?) recorded an issue(?: with .+?)? at ([^\s:]+):(\d+):\d+: (.*)$/.exec(l))) {
+      const more = /^\S?\s*↳ (.*)$/.exec(lines[i + 1] ?? "")?.[1];
+      note("@" + m[1], m[2], m[3], (m[4] === "Issue recorded" && more) || m[4].replace(/^Expectation failed: /, ""));
+    } else if ((m = /^\S+\s+Test (.+?)(?: with \d+ test cases?)? (passed|failed) after [\d.]+ seconds/.exec(l))) {
+      if (m[2] === "passed") passed++;
+      else {
+        // Las que tienen nombre propio ("con nombre") no se pueden filtrar por él.
+        const fn = /^([^\s"(]+)\(/.exec(m[1])?.[1];
+        failures.push({ name: m[1].replace(/^"(.*)"$/, "$1"), ...(issues.get("@" + m[1]) ?? { file: "", message: "" }), id: fn ? `[./]${reEscape(fn)}\\(` : undefined });
+      }
+    } else if (/^\S+\s+Test .+ skipped(:|\.|$)/.test(l)) skipped++;
+  }
+  return seen ? results(passed, skipped, seconds, failures) : null;
+}
+
 /** Resultados de `dotnet test --logger trx`: un archivo por proyecto de pruebas. */
 export function parseTrxReports(text: string): TestResults | null {
   const data = readReports(text);
@@ -772,6 +877,13 @@ export function runFileCommand(path: string, p: (Pick<ProjectInfo, "root" | "nod
   }
   if (ext === "java" || ext === "kt") return runJvmFile(raw, ext, p, q);
   if (ext === "cs") return runCsFile(raw, p, q);
+  if (["c", "cc", "cpp", "cxx"].includes(ext)) return runCFile(raw, ext, p, windows);
+  if (ext === "swift") {
+    if (!p?.langs?.includes("swift")) return `swift ${rel}`;
+    const runs = (p.scripts ?? []).filter((s) => s.command.startsWith("swift run"));
+    const own = runs.find((s) => raw.startsWith(`Sources/${s.command.split(" ")[2]}/`));
+    return (own ?? (runs.length === 1 && !raw.startsWith("Tests/") ? runs[0] : undefined))?.command ?? null;
+  }
   return null;
 }
 
@@ -792,6 +904,20 @@ function runJvmFile(raw: string, ext: string, p: RunProject, q: (s: string) => s
   if (run) return run.command;
   // Maven puede correr una clase sin configurar nada; solo si parece la principal.
   return !gradle && ext === "java" && /(^|\.)\w*(App|Application|Main)$/.test(cls) ? `${p.build} -q compile exec:java${mod ? ` -pl ${q(mod)}` : ""} '-Dexec.mainClass=${cls}'` : null;
+}
+
+/** C y C++: el programa de CMake que usa el archivo o, si es uno suelto, se compila y se corre. */
+function runCFile(raw: string, ext: string, p: RunProject, windows: boolean): string | null {
+  const name = raw.split("/").pop()!;
+  if (p?.langs?.includes("cpp")) {
+    const runs = (p.scripts ?? []).filter((s) => s.source === "cmake" && s.command.includes(" --target "));
+    const own = runs.find((s) => s.detail.split(" ").some((w) => w.split("/").pop() === name));
+    return (own ?? (runs.length === 1 && !/test/i.test(raw) ? runs[0] : undefined))?.command ?? null;
+  }
+  // Con un Makefile u otro proyecto no se sabe con qué se compila.
+  if (p?.scripts?.length || windows) return null;
+  const out = quoteArg(`/tmp/${name.replace(/\.\w+$/, "")}.morph`, false);
+  return `${ext === "c" ? "cc" : "c++ -std=c++20"} ${quoteArg(raw, false)} -o ${out} && ${out}`;
 }
 
 /** C#: las pruebas, por su clase; lo demás, con el proyecto que contiene al archivo. */

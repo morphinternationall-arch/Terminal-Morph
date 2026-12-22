@@ -4,6 +4,7 @@ mod docker;
 mod jvm_dotnet;
 mod langs;
 mod local;
+mod native;
 mod proc;
 mod pty;
 mod secrets;

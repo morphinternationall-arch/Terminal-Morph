@@ -500,7 +500,7 @@ export const EN: Record<string, string> = {
   "Guardado sin formatear: {e}": "Saved without formatting: {e}",
   "Correr": "Run",
   "Guardar y correr en una pestaña nueva: {cmd}": "Save and run in a new tab: {cmd}",
-  "Formatear al guardar en el editor (gofmt, rustfmt y, si el proyecto los usa, Prettier, Biome, Ruff, Black, Pint, PHP CS Fixer, RuboCop, google-java-format, ktlint o CSharpier)": "Format on save in the editor (gofmt, rustfmt and, if the project uses them, Prettier, Biome, Ruff, Black, Pint, PHP CS Fixer, RuboCop, google-java-format, ktlint or CSharpier)",
+  "Formatear al guardar en el editor (gofmt, rustfmt y, si el proyecto los usa, Prettier, Biome, Ruff, Black, Pint, PHP CS Fixer, RuboCop, google-java-format, ktlint, CSharpier, clang-format, SwiftFormat o swift-format)": "Format on save in the editor (gofmt, rustfmt and, if the project uses them, Prettier, Biome, Ruff, Black, Pint, PHP CS Fixer, RuboCop, google-java-format, ktlint, CSharpier, clang-format, SwiftFormat or swift-format)",
   "Corriendo {tool}…": "Running {tool}…",
   "{n} pasaron": "{n} passed",
   "{n} omitidas": "{n} skipped",
