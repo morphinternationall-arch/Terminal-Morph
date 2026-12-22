@@ -120,7 +120,8 @@ jobs:
         run: cargo test --release --lib windows_reales -- --nocapture --test-threads=1
       - name: Probar el depurador con Node y Python
         working-directory: src-tauri
-        run: cargo test --release --lib debug:: -- --nocapture
+        run: |
+          cargo test --release --lib 'debug::' -- --nocapture
       - name: Probar los motores de sugerencias reales (TypeScript y Python)
         working-directory: src-tauri
         run: cargo test --release --lib servidores_reales -- --ignored --nocapture
