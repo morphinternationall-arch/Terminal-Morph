@@ -5,7 +5,11 @@ import { languages } from "@codemirror/language-data";
 import { EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
+import { acceptCompletion, autocompletion } from "@codemirror/autocomplete";
 import { tags as t } from "@lezer/highlight";
+import { lspSlot } from "./lsp-cm";
+
+export { clearServer, countProblems, lspSlot, nextProblem, Servers } from "./lsp-cm";
 
 /** Colores tomados de las variables del tema activo, así cambian con él. */
 const theme = EditorView.theme({
@@ -19,6 +23,25 @@ const theme = EditorView.theme({
   ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--fg)" },
   ".cm-matchingBracket": { outline: "1px solid var(--accent)", backgroundColor: "transparent" },
   ".cm-panels": { backgroundColor: "var(--chrome)", color: "var(--fg)" },
+  ".cm-tooltip": { backgroundColor: "var(--chrome)", color: "var(--fg)", border: "1px solid var(--line)", borderRadius: "8px", boxShadow: "0 8px 24px rgba(0,0,0,.35)" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: '"JetBrains Mono", ui-monospace, monospace', fontSize: "12.5px", maxHeight: "16em" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { padding: "2px 8px" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--sel)", color: "var(--fg)" },
+  ".cm-completionMatchedText": { textDecoration: "none", color: "var(--accent)", fontWeight: "600" },
+  ".cm-completionDetail": { color: "var(--muted)", fontStyle: "normal" },
+  ".cm-completionIcon": { color: "var(--muted)", opacity: "1" },
+  ".cm-tooltip.cm-completionInfo": { padding: "6px 10px", maxWidth: "420px", maxHeight: "260px", overflow: "auto" },
+  ".cm-lsp-documentation": { padding: "4px 8px", maxWidth: "560px", maxHeight: "280px", overflow: "auto", fontSize: "12.5px", lineHeight: "1.5" },
+  ".cm-completionInfo .cm-lsp-documentation": { padding: "0" },
+  ".cm-lsp-documentation pre, .cm-lsp-documentation code, .cm-lsp-detail": { fontFamily: '"JetBrains Mono", ui-monospace, monospace', whiteSpace: "pre-wrap" },
+  ".cm-diagnostic": { padding: "5px 10px", whiteSpace: "pre-wrap", maxWidth: "560px" },
+  ".cm-diagnostic-error": { borderLeftColor: "var(--bad, #ff7a85)" },
+  ".cm-diagnostic-warning": { borderLeftColor: "var(--warn, #f5c26b)" },
+  ".cm-diagnosticSource": { color: "var(--muted)", opacity: "1" },
+  ".cm-lintRange-error": { backgroundImage: "none", textDecoration: "underline wavy var(--bad, #ff7a85) 1px", textUnderlineOffset: "3px" },
+  ".cm-lintRange-warning": { backgroundImage: "none", textDecoration: "underline wavy var(--warn, #f5c26b) 1px", textUnderlineOffset: "3px" },
+  ".cm-lintRange-info, .cm-lintRange-hint": { backgroundImage: "none" },
+  ".cm-unused": { opacity: ".55" },
 });
 
 const colors = HighlightStyle.define([
@@ -50,10 +73,12 @@ export async function createState(text: string, path: string, onChange: () => vo
       highlightSelectionMatches(),
       syntaxHighlighting(colors),
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-      keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+      autocompletion(),
+      keymap.of([{ key: "Tab", run: acceptCompletion }, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
       theme,
       EditorView.updateListener.of((u) => u.docChanged && onChange()),
       ...(lang ? [lang] : []),
+      lspSlot.of([]),
     ],
   });
 }
