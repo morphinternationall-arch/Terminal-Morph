@@ -127,6 +127,7 @@ pub fn run() {
             system::detect_shells,
             system::on_battery,
             system::diagnostics,
+            system::is_store_app,
             system::fetch_update_manifest,
             system::download_update,
             system::apply_update,

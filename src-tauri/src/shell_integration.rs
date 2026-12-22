@@ -428,6 +428,17 @@ mod windows_reales {
         s
     }
 
+    /// Dentro del paquete MSIX: cada shell escribe en AppData y en el registro
+    /// del usuario. `msstore/probar.ps1` revisa desde fuera que se vean, es
+    /// decir, que lo que instale el usuario (npm -g, pip…) quede en su lugar real.
+    #[test]
+    #[ignore = "la corre msstore/probar.ps1 dentro del paquete"]
+    fn sonda_appdata() {
+        println!("SONDA paquete={}", crate::system::is_store_app());
+        escribir("cmd.exe", &["mkdir \"%APPDATA%\\MorphSonda\"\r", "echo x> \"%APPDATA%\\MorphSonda\\cmd.txt\"\r", "reg add HKCU\\Software\\MorphSonda /v cmd /d x /f\r"]);
+        escribir("powershell.exe", &["mkdir \"$env:LOCALAPPDATA\\MorphSonda\"\r", "cmd /c \"echo x> %LOCALAPPDATA%\\MorphSonda\\nieto.txt\"\r"]);
+    }
+
     fn marcas(s: &str) -> usize {
         s.matches("]133;A").count()
     }

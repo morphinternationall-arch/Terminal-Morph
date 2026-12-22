@@ -134,6 +134,8 @@ export const tools = {
   onBattery: (): Promise<boolean> => (isTauri() ? invoke<boolean>("on_battery").catch(() => false) : Promise.resolve(false)),
   diagnostics: (): Promise<Record<string, unknown>> =>
     isTauri() ? invoke("diagnostics") : Promise.resolve({ app_version: "demo", os: navigator.userAgent, arch: "?", default_shell: "/bin/zsh", shells: [], tools: [], cpus: 0, memory_gb: 0 }),
+  /** ¿Instalada desde Microsoft Store? (ahí las versiones nuevas las pone la tienda). */
+  isStoreApp: (): Promise<boolean> => (isTauri() ? invoke<boolean>("is_store_app").catch(() => false) : Promise.resolve(false)),
   fetchUpdateManifest: (url: string): Promise<string> =>
     isTauri() ? invoke("fetch_update_manifest", { url }) : Promise.resolve(JSON.stringify({ tag_name: "v9.9.9", body: "Versión de ejemplo", html_url: "https://github.com/morphinternationall-arch/Terminal-Morph/releases/tag/v9.9.9", assets: [{ name: "Terminal.Morph_9.9.9_universal.dmg", browser_download_url: "https://github.com/morphinternationall-arch/Terminal-Morph/releases/download/v9.9.9/Terminal.Morph_9.9.9_universal.dmg" }] })),
   /** Descarga el instalador a Descargas y lo abre; devuelve dónde quedó. */

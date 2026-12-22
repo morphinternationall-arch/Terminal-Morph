@@ -1714,6 +1714,11 @@ export class App {
     try {
       const { getVersion } = await import("@tauri-apps/api/app");
       const current = isTauri() ? await getVersion() : "0.0.0";
+      if (await tools.isStoreApp()) {
+        updates.set({ current, store: true, info: null, checking: false });
+        if (manual) this.flashStatus(t("Microsoft Store instala sola las versiones nuevas"));
+        return;
+      }
       const info = parseManifest(await tools.fetchUpdateManifest(url), isMac ? "macos" : /Windows/.test(navigator.userAgent) ? "windows" : "linux");
       const fresh = info && compareVersions(info.version, current) > 0 ? info : null;
       const prev = updates.get().info;

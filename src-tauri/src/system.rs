@@ -157,6 +157,38 @@ pub fn diagnostics() -> Diagnostics {
     }
 }
 
+/// ¿La app se instaló desde Microsoft Store (paquete MSIX)? Windows le da
+/// "identidad de paquete" al proceso. Ahí las versiones nuevas las instala la
+/// tienda: la app no puede reemplazarse a sí misma.
+#[cfg(windows)]
+fn packaged() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentPackageFullName(length: *mut u32, name: *mut u16) -> i32;
+    }
+    const APPMODEL_ERROR_NO_PACKAGE: i32 = 15700;
+    let mut len = 0u32;
+    // Con largo 0 solo pregunta: responde "falta espacio" si hay paquete.
+    unsafe { GetCurrentPackageFullName(&mut len, std::ptr::null_mut()) != APPMODEL_ERROR_NO_PACKAGE }
+}
+
+#[cfg(not(windows))]
+fn packaged() -> bool {
+    false
+}
+
+#[tauri::command]
+pub fn is_store_app() -> bool {
+    packaged()
+}
+
+fn only_outside_store() -> Result<(), String> {
+    if packaged() {
+        return Err("esta versión se actualiza desde Microsoft Store".into());
+    }
+    Ok(())
+}
+
 /// Lee el manifiesto de actualizaciones (JSON por https) con curl, que trae macOS y Windows 10+.
 #[tauri::command(async)]
 pub fn fetch_update_manifest(url: String) -> Result<String, String> {
@@ -210,6 +242,7 @@ fn fetch_installer(url: &str, dir: &std::path::Path) -> Result<std::path::PathBu
 /// el .dmg; en Windows arranca el asistente). Devuelve dónde quedó.
 #[tauri::command(async)]
 pub fn download_update(url: String) -> Result<String, String> {
+    only_outside_store()?;
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).ok_or("no se encontró la carpeta de inicio")?;
     let dest = fetch_installer(&url, &std::path::Path::new(&home).join("Downloads"))?;
     let r = if cfg!(target_os = "macos") {
@@ -247,6 +280,7 @@ fn app_bundle(exe: &std::path::Path) -> Option<std::path::PathBuf> {
 /// Las pestañas se restauran al volver a abrir.
 #[tauri::command(async)]
 pub fn apply_update(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    only_outside_store()?;
     let work = std::env::temp_dir().join("terminal-morph-update");
     let _ = std::fs::remove_dir_all(&work);
     let installer = fetch_installer(&url, &work)?;

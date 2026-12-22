@@ -200,6 +200,13 @@ export class SettingsPanel {
 
   private updatesHtml(s: Settings): string {
     const u: UpdateState = updates.get();
+    if (u.store) {
+      return `
+      <section>
+        <p class="upd-status">${t("Versión instalada: {v}", { v: attr(u.current || "—") })}</p>
+        <p class="hint">${t("Instalaste Terminal Morph desde Microsoft Store: la tienda instala sola las versiones nuevas. Para buscarlas a mano, abre Microsoft Store › Descargas.")}</p>
+      </section>`;
+    }
     const when = u.checkedAt ? new Date(u.checkedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
     let status: string;
     if (u.checking) status = `<p class="upd-status">${t("Buscando…")}</p>`;

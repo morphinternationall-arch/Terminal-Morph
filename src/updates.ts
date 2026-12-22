@@ -4,6 +4,8 @@ import type { UpdateInfo } from "./desktop";
 export interface UpdateState {
   /** Versión instalada ("" hasta saberla). */
   current: string;
+  /** Instalada desde Microsoft Store: la actualiza la tienda, no la app. */
+  store: boolean;
   checking: boolean;
   /** Versión nueva disponible, o null si ya está al día. */
   info: UpdateInfo | null;
@@ -19,7 +21,7 @@ export interface UpdateState {
 type Listener = (s: UpdateState) => void;
 
 class UpdateStore {
-  private value: UpdateState = { current: "", checking: false, info: null, checkedAt: 0, error: "", downloading: false, downloaded: "" };
+  private value: UpdateState = { current: "", store: false, checking: false, info: null, checkedAt: 0, error: "", downloading: false, downloaded: "" };
   private listeners = new Set<Listener>();
 
   get(): UpdateState {
