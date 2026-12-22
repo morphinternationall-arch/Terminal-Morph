@@ -460,6 +460,8 @@ export const EN: Record<string, string> = {
   "Versión instalada: {v}": "Installed version: {v}",
   "revisado {when}": "checked {when}",
   "Se revisa sola al abrir la app y una vez al día, en los Releases de GitHub del proyecto.": "Checked automatically on launch and once a day, in the project’s GitHub Releases.",
+  "Microsoft Store instala sola las versiones nuevas": "Microsoft Store installs new versions automatically",
+  "Instalaste Terminal Morph desde Microsoft Store: la tienda instala sola las versiones nuevas. Para buscarlas a mano, abre Microsoft Store › Descargas.": "You installed Terminal Morph from Microsoft Store: the store installs new versions automatically. To check manually, open Microsoft Store › Downloads.",
   "Canal propio (opcional)": "Custom channel (optional)",
   "Debe empezar con https://": "Must start with https://",
   "automático": "automatic",

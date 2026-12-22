@@ -80,7 +80,14 @@ fn package_here(kind: &str) -> Result<Package, String> {
 }
 
 fn base_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("lsp"))
+    Ok(real_base(&app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("lsp")))
+}
+
+/// La carpeta en su ruta real: curl, tar y los servidores corren fuera del
+/// paquete de Microsoft Store y no ven la ruta desviada de AppData.
+fn real_base(dir: &Path) -> PathBuf {
+    let _ = std::fs::create_dir_all(dir);
+    crate::system::real_path(dir)
 }
 
 fn install_dir(base: &Path, kind: &str, p: &Package) -> PathBuf {
@@ -395,7 +402,9 @@ mod tests {
     #[test]
     #[ignore]
     fn servidores_reales() {
-        let base = std::env::temp_dir().join(format!("morph-lsp-{}", std::process::id()));
+        // En AppData, como la app: así también sirve para probar el paquete de la tienda.
+        let datos = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let base = real_base(&datos.join(format!("morph-lsp-{}", std::process::id())));
         for kind in ["typescript", "python"] {
             let p = package_here(kind).unwrap();
             let exe = install(&base, kind, &p).unwrap();

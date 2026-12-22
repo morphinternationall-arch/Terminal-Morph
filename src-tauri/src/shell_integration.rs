@@ -210,6 +210,7 @@ pub fn build_command(shell: &str, style: &InputStyle, data_dir: Option<PathBuf>,
     let kind = kind_of(shell);
     let dir = data_dir.map(|d| d.join("shell-integration"));
     let ready = dir.as_deref().map(|d| install(d).is_ok()).unwrap_or(false);
+    let dir = dir.map(|d| crate::system::real_path(&d));
 
     match (kind, ready) {
         (ShellKind::Zsh, true) => {
@@ -380,7 +381,9 @@ mod windows_reales {
 
     /// Abre el shell con la integración, escribe cada texto y devuelve todo lo que imprimió.
     fn escribir(shell: &str, textos: &[&str]) -> String {
-        let dir = std::env::temp_dir().join(format!("morph-win-{}-{}", std::process::id(), Path::new(shell).file_stem().unwrap().to_string_lossy()));
+        // En AppData, como la app: ahí es donde el paquete de la tienda desvía lo que se escribe.
+        let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let dir = base.join(format!("morph-win-{}-{}", std::process::id(), Path::new(shell).file_stem().unwrap().to_string_lossy()));
         let pair = native_pty_system().openpty(PtySize { rows: 30, cols: 120, pixel_width: 0, pixel_height: 0 }).unwrap();
         let cmd = build_command(shell, &InputStyle::default(), Some(dir.clone()), None);
         let mut child = pair.slave.spawn_command(cmd).unwrap();
@@ -428,6 +431,22 @@ mod windows_reales {
         s
     }
 
+    /// Dentro del paquete MSIX: cada shell escribe en AppData y en el registro
+    /// del usuario. `msstore/probar.ps1` revisa desde fuera que se vean, es
+    /// decir, que lo que instale el usuario (npm -g, pip…) quede en su lugar real.
+    #[test]
+    #[ignore = "la corre msstore/probar.ps1 dentro del paquete"]
+    fn sonda_appdata() {
+        println!("SONDA paquete={}", crate::system::is_store_app());
+        // Control: lo que escribe la propia app (no un shell) sí se desvía si el
+        // paquete está virtualizado. Sin esto, la prueba no demostraría nada.
+        let propia = Path::new(&std::env::var("APPDATA").unwrap()).join("MorphSondaApp");
+        std::fs::create_dir_all(&propia).unwrap();
+        std::fs::write(propia.join("app.txt"), "x").unwrap();
+        escribir("cmd.exe", &["mkdir \"%APPDATA%\\MorphSonda\"\r", "echo x> \"%APPDATA%\\MorphSonda\\cmd.txt\"\r", "reg add HKCU\\Software\\MorphSonda /v cmd /d x /f\r"]);
+        escribir("powershell.exe", &["mkdir \"$env:LOCALAPPDATA\\MorphSonda\"\r", "cmd /c \"echo x> %LOCALAPPDATA%\\MorphSonda\\nieto.txt\"\r"]);
+    }
+
     fn marcas(s: &str) -> usize {
         s.matches("]133;A").count()
     }
@@ -446,6 +465,30 @@ mod windows_reales {
         let s = correr("cmd.exe");
         assert!(s.contains("]7;file://localhost/"), "falta la carpeta");
         assert!(s.contains("]133;D"), "falta el fin del comando");
+        assert!(marcas(&s) >= 2, "faltan prompts");
+    }
+
+    /// Los resultados de las pruebas del proyecto pasan por la carpeta temporal:
+    /// la app crea la carpeta, el shell escribe y la app lee.
+    #[test]
+    fn windows_temporales() {
+        let dir = std::env::temp_dir().join(format!("morph-tmp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        escribir("cmd.exe", &[&format!("echo listo> \"{}\\r.txt\"\r", dir.display())]);
+        let r = std::fs::read_to_string(dir.join("r.txt"));
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(r.expect("la app no ve lo que escribió el shell").contains("listo"));
+    }
+
+    #[test]
+    fn windows_git_bash() {
+        let bash = Path::new(&std::env::var("ProgramFiles").unwrap_or_default()).join("Git\\bin\\bash.exe");
+        if !bash.is_file() {
+            println!("Git Bash no está instalado: se omite");
+            return;
+        }
+        let s = correr(&bash.to_string_lossy());
+        assert!(s.contains("]133;C"), "bash no cargó la integración");
         assert!(marcas(&s) >= 2, "faltan prompts");
     }
 

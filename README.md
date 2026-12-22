@@ -133,6 +133,10 @@ Qué necesita cada máquina antes de la primera compilación:
 
 Si una de las dos está apagada, su trabajo espera en cola hasta que se encienda. Para una corrida puntual en las máquinas de GitHub (que sí gasta minutos): **Actions › CI › Run workflow** y elige `runner = github`.
 
+## Microsoft Store
+
+El paquete `.msix` se arma con `src-tauri/msstore/empaquetar.ps1` y se prueba en el flujo *Microsoft Store*. Los pasos y textos para publicarlo están en [docs/microsoft-store.md](docs/microsoft-store.md).
+
 ## Estructura
 
 - `src-tauri/src/pty.rs`: abre los shells (PTY) y manda su salida a la interfaz.
