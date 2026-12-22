@@ -1,0 +1,48 @@
+?   	example.com/ana/tienda	[no test files]
+# example.com/ana/tienda/roto [example.com/ana/tienda/roto.test]
+roto/r.go:3:23: undefined: y
+=== RUN   TestOk
+--- PASS: TestOk (0.00s)
+=== RUN   TestSuma
+=== RUN   TestSuma/uno
+    calc_test.go:9: quería 3, dio 2
+=== RUN   TestSuma/dos
+--- FAIL: TestSuma (0.00s)
+    --- FAIL: TestSuma/uno (0.00s)
+    --- PASS: TestSuma/dos (0.00s)
+=== RUN   TestSkip
+    calc_test.go:14: luego
+--- SKIP: TestSkip (0.00s)
+=== RUN   TestPar
+=== PAUSE TestPar
+=== RUN   TestPar2
+=== PAUSE TestPar2
+=== CONT  TestPar
+    calc_test.go:15: nota
+    calc_test.go:15: mal
+--- FAIL: TestPar (0.00s)
+=== CONT  TestPar2
+--- PASS: TestPar2 (0.00s)
+FAIL
+FAIL	example.com/ana/tienda/calc	0.003s
+?   	example.com/ana/tienda/cmd/srv	[no test files]
+=== RUN   TestP
+--- FAIL: TestP (0.00s)
+panic: assignment to entry in nil map [recovered, repanicked]
+
+goroutine 18 [running]:
+testing.tRunner.func1.2({0x6b8fb0, 0x6f1000})
+	/usr/local/go1.27.5/src/testing/testing.go:2125 +0x232
+testing.tRunner.func1()
+	/usr/local/go1.27.5/src/testing/testing.go:2128 +0x329
+panic({0x6b8fb0?, 0x6f1000?})
+	/usr/local/go1.27.5/src/runtime/panic.go:859 +0x125
+example.com/ana/tienda/pan.TestP(0x2c0432e2248?)
+	/srv/go/pan/p_test.go:7 +0x28
+testing.tRunner(0x2c0432e2248, 0x6d6a60)
+	/usr/local/go1.27.5/src/testing/testing.go:2195 +0xea
+created by testing.(*T).Run in goroutine 1
+	/usr/local/go1.27.5/src/testing/testing.go:2260 +0x4d4
+FAIL	example.com/ana/tienda/pan	0.005s
+FAIL	example.com/ana/tienda/roto [build failed]
+FAIL

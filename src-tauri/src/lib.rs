@@ -1,6 +1,7 @@
 mod agents;
 mod devtools;
 mod docker;
+mod langs;
 mod local;
 mod proc;
 mod pty;
@@ -119,6 +120,7 @@ pub fn run() {
             devtools::files_exist,
             devtools::temp_result_path,
             devtools::format_text,
+            devtools::read_test_result,
             system::detect_shells,
             system::on_battery,
             system::diagnostics,

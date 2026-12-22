@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="/srv/pest/phpunit.xml" tests="3" assertions="3" errors="0" failures="2" skipped="0" time="0.010897">
+    <testsuite name="u" tests="3" assertions="3" errors="0" failures="2" skipped="0" time="0.010897">
+      <testsuite name="Tests\AlgoTest" file="tests/AlgoTest.php" tests="3" assertions="3" errors="0" failures="2" skipped="0" time="0.010897">
+        <testcase name="it suma (bien)" file="tests/AlgoTest.php::it suma (bien)" class="Tests\AlgoTest" classname="Tests.AlgoTest" assertions="1" time="0.005315"/>
+        <testcase name="it suma mal" file="tests/AlgoTest.php::it suma mal" class="Tests\AlgoTest" classname="Tests.AlgoTest" assertions="1" time="0.005219">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">it suma malFailed asserting that 2 is identical to 3.
+at tests/AlgoTest.php:4</failure>
+        </testcase>
+        <testcase name="`grupo` → otra" file="tests/AlgoTest.php::`grupo` → otra" class="Tests\AlgoTest" classname="Tests.AlgoTest" assertions="1" time="0.000363">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">`grupo` → otraFailed asserting that 1 is identical to 2.
+at tests/AlgoTest.php:6</failure>
+        </testcase>
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>

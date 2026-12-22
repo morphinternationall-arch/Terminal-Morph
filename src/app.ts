@@ -19,7 +19,7 @@ import { deserialize, namedWorkspaces, serialize, workspaceStore, type NamedWork
 import { ArchiveStore } from "./archive";
 import { setLang, t } from "./i18n";
 import { Sidebar } from "./sidebar";
-import { dev, envBadge, parseJestJson, parseJunitXml, runFileCommand, testCommand, type ProjectInfo } from "./devtools";
+import { dev, envBadge, parseTestResults, resultExt, runFileCommand, testCommand, type ProjectInfo } from "./devtools";
 import { baseName, formatMetrics, localUrl, shellQuote, tools, type Listener, type Metrics } from "./tools";
 import { applyUiTheme, resolveTheme } from "./themes";
 import { invoke } from "@tauri-apps/api/core";
@@ -42,6 +42,9 @@ interface Tab {
 }
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform) || navigator.userAgent.includes("Mac OS");
+
+/** Una corrida de pruebas en una pestaña: el proyecto y el archivo del resultado. */
+interface TestRun { root: string; project: ProjectInfo; out: string; marker: string }
 
 export class App {
   private tabs: Tab[] = [];
@@ -399,12 +402,12 @@ export class App {
   // ---------- Pruebas y correr archivos ----------
 
   /** Pestañas donde corren pruebas: el proyecto y el archivo del resultado. */
-  private testRuns = new Map<Pane, { root: string; kind: string; out: string; marker: string }>();
+  private testRuns = new Map<Pane, TestRun>();
 
   private async runTests(p: ProjectInfo, onlyFailed: boolean): Promise<void> {
     const prev = this.testState.get(p.root);
-    const failed = onlyFailed ? (prev?.results?.failedFiles ?? []) : [];
-    const ext = p.test_kind === "pytest" ? "xml" : "json";
+    const failed = onlyFailed ? (prev?.results ?? null) : null;
+    const ext = resultExt(p.test_kind);
     const name = `pruebas-${p.root.replace(/[^A-Za-z0-9]+/g, "-").slice(-40)}.${ext}`;
     let out: string;
     try {
@@ -420,13 +423,13 @@ export class App {
     let pane = [...this.testRuns.entries()].find(([pn, r]) => r.root === p.root && this.allPanes().includes(pn) && !pn.running)?.[0];
     const marker = baseName(out);
     if (pane) {
-      this.testRuns.set(pane, { root: p.root, kind: p.test_kind!, out, marker });
+      this.testRuns.set(pane, { root: p.root, project: p, out, marker });
       const i = this.tabs.findIndex((tb) => leaves(tb.root).includes(pane!));
       if (i >= 0) this.activate(i);
       pane.input(cmd + "\r");
     } else {
       pane = this.newTab(p.root, cmd + "\r");
-      this.testRuns.set(pane, { root: p.root, kind: p.test_kind!, out, marker });
+      this.testRuns.set(pane, { root: p.root, project: p, out, marker });
       const tab = this.tabs.find((tb) => tb.focused === pane);
       if (tab) {
         tab.name = t("Pruebas · {name}", { name: p.name });
@@ -443,13 +446,13 @@ export class App {
   }
 
   /** Terminó la corrida: leer el resultado y mostrarlo en el panel lateral. */
-  private async finishTests(_p: Pane, run: { root: string; kind: string; out: string }): Promise<void> {
+  private async finishTests(_p: Pane, run: TestRun): Promise<void> {
     const prev = this.testState.get(run.root);
     let results = null;
     let error: string | null = null;
     try {
       const text = await dev.readResult(run.out);
-      results = run.kind === "pytest" ? parseJunitXml(text, run.root) : parseJestJson(text);
+      results = parseTestResults(text, run.project);
       if (!results) error = t("No se pudo leer el resultado de las pruebas.");
     } catch {
       error = t("Las pruebas no dejaron resultado (¿falló el comando?). Mira la pestaña de pruebas.");
@@ -1322,8 +1325,11 @@ export class App {
     act("snippet-new", t("Nuevo snippet…"), () => this.snippetForm(), undefined, "snippet");
     act("repl-py", t("Consola de Python"), () => void this.newTab(this.tab?.focused.cwd ?? undefined, (isMac || !/Windows/i.test(navigator.userAgent) ? "python3" : "python") + "\r"), undefined, "python repl console");
     act("repl-node", t("Consola de Node"), () => void this.newTab(this.tab?.focused.cwd ?? undefined, "node\r"), undefined, "node javascript repl console");
+    const langs = this.sidebar.currentProject()?.langs ?? [];
+    if (langs.includes("php")) act("repl-php", t("Consola de PHP"), () => void this.newTab(this.tab?.focused.cwd ?? undefined, "php -a\r"), undefined, "php repl console");
+    if (langs.includes("ruby")) act("repl-ruby", t("Consola de Ruby"), () => void this.newTab(this.tab?.focused.cwd ?? undefined, "irb\r"), undefined, "ruby irb repl console");
     const proj = this.sidebar.currentProject();
-    if (proj?.test_kind) act("tests", t("Correr las pruebas ({tool})", { tool: proj.test_kind }), () => void this.runTests(proj, false), undefined, "test tests pruebas vitest jest pytest");
+    if (proj?.test_kind) act("tests", t("Correr las pruebas ({tool})", { tool: proj.test_kind }), () => void this.runTests(proj, false), undefined, "test tests pruebas vitest jest pytest go cargo phpunit pest rspec minitest");
     act("ws-save", t("Guardar espacio de trabajo…"), () => this.workspaceForm(), undefined, "workspace");
     act("history-clear", t("Borrar el historial de comandos"), () => this.history.clear(), undefined, "history");
     act("zen", t("Modo zen (solo la terminal)"), () => this.toggleZen(), isMac ? "⌘⇧↵" : "Ctrl+Shift+Enter", "focus zen");

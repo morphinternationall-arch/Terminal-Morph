@@ -13,9 +13,18 @@ export interface ProjectInfo {
   venv_python: string | null;
   scripts: Script[];
   runtimes: Runtime[];
-  /** Con qué se corren las pruebas: vitest, jest o pytest. */
+  /** Con qué se corren las pruebas: vitest, jest, pytest, go, cargo, phpunit, pest, rspec, rails o minitest. */
   test_kind: string | null;
+  /** Otros lenguajes del proyecto: go, rust, php, ruby. */
+  langs: string[];
+  /** Ruta del módulo de Go, para ubicar los archivos de cada paquete. */
+  go_module: string | null;
+  /** Workspace de Cargo: ahí empiezan las rutas de sus errores. */
+  cargo_root: string | null;
 }
+
+/** Nombre de cada lenguaje para mostrar. */
+export const LANG_NAMES: Record<string, string> = { js: "JS", py: "Python", node: "Node", python: "Python", go: "Go", rust: "Rust", php: "PHP", ruby: "Ruby" };
 
 const demoProject: ProjectInfo = {
   root: "/demo",
@@ -32,6 +41,9 @@ const demoProject: ProjectInfo = {
   ],
   runtimes: [{ kind: "node", version: "22", file: ".nvmrc" }],
   test_kind: "vitest",
+  langs: [],
+  go_module: null,
+  cargo_root: null,
 };
 
 const demoResults = JSON.stringify({
@@ -56,7 +68,7 @@ export const dev = {
     isTauri() ? invoke<string | null>("format_text", { path, text }) : Promise.resolve(null),
   /** Resultado de pruebas guardado por el corredor (en el modo demostración, uno de ejemplo). */
   readResult: (path: string): Promise<string> =>
-    isTauri() ? invoke<string>("read_text_file", { path }) : Promise.resolve(demoResults),
+    isTauri() ? invoke<string>("read_test_result", { path }) : Promise.resolve(demoResults),
   filesExist: (paths: string[]): Promise<boolean[]> =>
     isTauri() ? invoke<boolean[]>("files_exist", { paths }).catch(() => paths.map(() => false)) : Promise.resolve(paths.map((p) => p.startsWith("/demo/"))),
 };
@@ -107,9 +119,9 @@ export interface FileRef {
 }
 
 const EXT = "(?:[cm]?[jt]sx?|py|pyi|ipynb|rs|go|rb|php|java|kts?|swift|c|cc|cpp|h|hpp|cs|vue|svelte|astro|json5?|jsonc|ya?ml|toml|md|mdx|css|scss|sass|less|html?|sh|zsh|bash|ps1|sql|prisma|graphql|gql|lua|exs?|dart|txt|env|lock|cfg|ini)";
-// ruta (absoluta, ~/, ./, ../ o relativa con carpetas) + :línea:col o (línea,col)
+// ruta (absoluta, ~/, ./, ../ o relativa con carpetas) + :línea:col o (línea,col); PHP: (línea) y "on line N"
 const PATH_RE = new RegExp(
-  `(?:file://)?((?:[A-Za-z]:[\\\\/]|~[\\\\/]|\\.{1,2}[\\\\/]|[\\\\/])?(?:[\\w@.+\\-]+[\\\\/])*[\\w@+\\-][\\w@.+\\-]*\\.${EXT})(?::(\\d+)(?::(\\d+))?|\\((\\d+),\\s?(\\d+)\\))?(?![\\w\\\\/])`,
+  `(?:file://)?((?:[A-Za-z]:[\\\\/]|~[\\\\/]|\\.{1,2}[\\\\/]|[\\\\/])?(?:[\\w@.+\\-]+[\\\\/])*[\\w@+\\-][\\w@.+\\-]*\\.${EXT})(?::(\\d+)(?::(\\d+))?|\\((\\d+)(?:,\\s?(\\d+))?\\)| on line (\\d+))?(?![\\w\\\\/])`,
   "g",
 );
 const PY_RE = /File "([^"]+)", line (\d+)/g;
@@ -131,7 +143,7 @@ export function findFileRefs(text: string): FileRef[] {
     const token = text.slice(tokenStart, end);
     if (/[a-z][a-z0-9+.-]*:\/\//i.test(token) && !/file:\/\//i.test(token)) continue;
     if (out.some((r) => start < r.end && end > r.start)) continue;
-    const line = Number(m[2] ?? m[4]) || undefined;
+    const line = Number(m[2] ?? m[4] ?? m[6]) || undefined;
     const col = Number(m[3] ?? m[5]) || undefined;
     out.push({ start, end, path: m[1], line, col });
   }
@@ -178,15 +190,36 @@ export function relPath(path: string, root: string): string {
   return p.toLowerCase().startsWith(r.toLowerCase() + "/") ? p.slice(r.length + 1) : p;
 }
 
+/** En Windows los programas de bin/ de un proyecto de Ruby se corren con ruby. */
+const railsBin = (windows: boolean) => (windows ? "ruby bin/rails" : "bin/rails");
+
+/** Extensión del archivo de resultados de cada herramienta. */
+export function resultExt(kind: string | null): string {
+  if (["pytest", "phpunit", "pest"].includes(kind ?? "")) return "xml";
+  return ["go", "cargo", "rails", "minitest"].includes(kind ?? "") ? "txt" : "json";
+}
+
+const unique = <T,>(v: T[]) => [...new Set(v)];
+const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+
 /**
- * Comando para correr las pruebas guardando el resultado en `out` (JSON de
- * Vitest/Jest o JUnit de pytest). `files`: solo esos archivos (los que
- * fallaron); en pytest se usa --lf (los que fallaron la última vez).
+ * Comando para correr las pruebas guardando el resultado en `out`: JSON
+ * (Vitest, Jest, RSpec), JUnit (pytest, PHPUnit, Pest) o, si la herramienta no
+ * tiene un formato propio, una copia de lo que imprime. `failed`: la corrida
+ * anterior, para repetir solo lo que falló.
  */
-export function testCommand(p: Pick<ProjectInfo, "test_kind" | "node_pm" | "python_pm" | "root">, out: string, failedFiles: string[] = [], windows = isWin): string | null {
+export function testCommand(
+  p: Pick<ProjectInfo, "test_kind" | "node_pm" | "python_pm" | "root">,
+  out: string,
+  failed: Pick<TestResults, "failedFiles" | "failures"> | null = null,
+  windows = isWin,
+): string | null {
   const q = (s: string) => quoteArg(s, windows);
-  const files = failedFiles.map((f) => q(relPath(f, p.root))).join(" ");
-  const only = files ? ` ${files}` : "";
+  const failedFiles = failed?.failedFiles ?? [];
+  const names = unique((failed?.failures ?? []).map((f) => f.name));
+  const rel = failedFiles.map((f) => relPath(f, p.root));
+  const only = rel.length ? ` ${rel.map(q).join(" ")}` : "";
+  const tee = ` | tee ${q(out)}`;
   switch (p.test_kind) {
     case "vitest":
       return `${nodeExec(p.node_pm)} vitest run${only} --reporter=default --reporter=json --outputFile.json ${q(out)}`;
@@ -194,11 +227,62 @@ export function testCommand(p: Pick<ProjectInfo, "test_kind" | "node_pm" | "pyth
       return `${nodeExec(p.node_pm)} jest${only} --json --outputFile ${q(out)}`;
     case "pytest":
       return `${pyRun(p.python_pm, "pytest")}${failedFiles.length ? " --lf" : ""} -o junit_family=xunit1 --junitxml ${q(out)}`;
+    case "go": {
+      // PowerShell 5 ensucia stderr al juntarlo; ahí los errores de compilación solo se ven en la pestaña.
+      const both = windows ? "" : " 2>&1";
+      const dirs = unique(rel.map((f) => (f.includes("/") ? "./" + f.replace(/\/[^/]*$/, "") : ".")));
+      const tests = unique(names.map((n) => n.split("/")[0]));
+      const isTest = tests.length > 0 && tests.every((n) => /^(Test|Example|Fuzz)/.test(n));
+      const run = isTest ? ` -run ${q(`^(${tests.map(reEscape).join("|")})$`)}` : "";
+      return `go test -v${run} ${dirs.length ? dirs.map(q).join(" ") : "./..."}${both}${tee}`;
+    }
+    case "cargo": {
+      // Las pruebas de la documentación se llaman "src/lib.rs - suma (line 3)" y cargo
+      // parte sus argumentos en los espacios: se filtran por el nombre de la función.
+      const docs = names.some((n) => n.includes(" - "));
+      const filters = unique(names.map((n) => (n.includes(" - ") ? (n.split(" - ")[1].split(" ")[0].replace(/^\(.*/, "") || n.split(" - ")[0]) : n))).filter((n) => n !== CARGO_ABORT);
+      return `cargo test --no-fail-fast${filters.length ? ` --${docs ? "" : " --exact"} ${filters.map(q).join(" ")}` : ""}${tee}`;
+    }
+    case "phpunit":
+    case "pest": {
+      // El nombre puede traer el conjunto de datos: "testX with data set #1".
+      const tests = unique(names.map((n) => n.replace(/ with (data set|\().*$/, "")));
+      const filter = tests.length ? ` --filter ${q(tests.map((n) => `${reEscape(n)}( |$)`).join("|"))}` : "";
+      return `php vendor/bin/${p.test_kind}${filter} --log-junit ${q(out)}`;
+    }
+    case "rspec":
+      return `bundle exec rspec${only} --format progress --format json --out ${q(out)}`;
+    case "rails":
+      return `${railsBin(windows)} test${only}${tee}`;
+    case "minitest":
+      return `bundle exec rake test${rel.length ? " " + q(`TEST=${rel.length > 1 ? `{${rel.join(",")}}` : rel[0]}`) : ""}${tee}`;
     default:
       return null;
   }
 }
 
+/** Lee el resultado de las pruebas según la herramienta. null = no se entiende. */
+export function parseTestResults(text: string, p: Pick<ProjectInfo, "test_kind" | "root" | "go_module" | "cargo_root">): TestResults | null {
+  switch (p.test_kind) {
+    case "pytest":
+    case "phpunit":
+    case "pest":
+      return parseJunitXml(text, p.root, p.test_kind);
+    case "go":
+      return parseGoTest(text, p.root, p.go_module);
+    case "cargo":
+      return parseCargoTest(text, p.cargo_root ?? p.root);
+    case "rspec":
+      return parseRspecJson(text, p.root);
+    case "rails":
+    case "minitest":
+      return parseMinitest(text, p.root);
+    default:
+      return parseJestJson(text);
+  }
+}
+
+/** `file` vacío: no se sabe dónde está. */
 export interface TestFailure { name: string; file: string; line?: number; message: string }
 export interface TestResults {
   passed: number;
@@ -266,15 +350,23 @@ export function parseJestJson(text: string): TestResults | null {
 const unxml = (s: string) => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#10;/g, "\n").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&amp;/g, "&");
 const attrs = (s: string) => Object.fromEntries([...s.matchAll(/([\w:-]+)="([^"]*)"/g)].map((m) => [m[1], unxml(m[2])]));
 
-/** Resultado de pytest (--junitxml con junit_family=xunit1, que trae archivo y línea). */
-export function parseJunitXml(text: string, root: string): TestResults | null {
+const absIn = (root: string, path: string) =>
+  /^([A-Za-z]:)?[\\/]/.test(path) ? path : root.replace(/[\\/]+$/, "") + "/" + path.replace(/^\.[\\/]/, "");
+
+/**
+ * Resultado en JUnit: pytest (con junit_family=xunit1, que trae archivo y
+ * línea), PHPUnit y Pest.
+ */
+export function parseJunitXml(text: string, root: string, kind = "pytest"): TestResults | null {
   if (!/<testsuite/.test(text)) return null;
   let passed = 0;
   let skipped = 0;
   let time = 0;
   const failures: TestFailure[] = [];
   const failedFiles = new Set<string>();
-  for (const s of text.matchAll(/<testsuite\b([^>]*)>/g)) time += Number(attrs(s[1]).time) || 0;
+  const php = kind !== "pytest";
+  // PHPUnit anida las suites, y el tiempo de cada una incluye las de adentro.
+  for (const s of text.matchAll(php ? /<testcase\b([^>]*?)\/?>/g : /<testsuite\b([^>]*)>/g)) time += Number(attrs(s[1]).time) || 0;
   for (const m of text.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)) {
     const a = attrs(m[1]);
     const body = m[2] ?? "";
@@ -282,7 +374,18 @@ export function parseJunitXml(text: string, root: string): TestResults | null {
     if (bad) {
       const b = attrs(bad[2]);
       const rel = a.file ?? (a.classname ?? "").replace(/\./g, "/") + ".py";
-      const file = /^([A-Za-z]:)?[\\/]/.test(rel) ? rel : root.replace(/[\\/]+$/, "") + "/" + rel;
+      // Pest: "tests/SumaTest.php::it suma".
+      const file = absIn(root, php ? rel.split("::")[0] : rel);
+      if (php) {
+        // El cuerpo empieza con "Clase::prueba" (o, en Pest, el nombre pegado al
+        // mensaje) y termina con las rutas del error.
+        const text = unxml(bad[3] ?? "");
+        const head = `${a.class ?? ""}::${a.name ?? ""}`;
+        const message = firstLine([head, a.name ?? ""].reduce((s, h) => (h && s.startsWith(h) ? s.slice(h.length) : s), text)) || (b.type ?? "");
+        failures.push({ name: a.name ?? "", file, line: lineIn(text, file) ?? (Number(a.line) || undefined), message });
+        failedFiles.add(file);
+        continue;
+      }
       const line = a.line !== undefined && a.line !== "" ? Number(a.line) + 1 : undefined; // pytest cuenta desde 0
       failures.push({ name: a.name ?? "", file, line, message: firstLine(b.message || unxml(bad[3] ?? "")) });
       failedFiles.add(file);
@@ -292,10 +395,202 @@ export function parseJunitXml(text: string, root: string): TestResults | null {
   return { passed, failed: failures.length, skipped, durationMs: time ? Math.round(time * 1000) : null, failures, failedFiles: [...failedFiles] };
 }
 
+const noAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
+
+function results(passed: number, skipped: number, seconds: number, failures: TestFailure[]): TestResults {
+  return { passed, failed: failures.length, skipped, durationMs: seconds ? Math.round(seconds * 1000) : null, failures, failedFiles: unique(failures.map((f) => f.file).filter(Boolean)) };
+}
+
+/** Salida de `go test -v`: las pruebas de cada paquete y, al final, su línea "ok" o "FAIL". */
+export function parseGoTest(text: string, root: string, module: string | null): TestResults | null {
+  interface Case { status: string; logs: { file: string; line: number; text: string }[]; panic?: string; at?: { file: string; line: number } }
+  let tests = new Map<string, Case>();
+  let cur: Case | null = null;
+  let panic = "";
+  let passed = 0;
+  let skipped = 0;
+  let seconds = 0;
+  let seen = false;
+  const failures: TestFailure[] = [];
+  const builds = new Map<string, string[]>();
+  let build: string[] | null = null;
+  const get = (name: string) => {
+    let c = tests.get(name);
+    if (!c) tests.set(name, (c = { status: "", logs: [] }));
+    return c;
+  };
+  const dirOf = (pkg: string) => absIn(root, module && pkg.startsWith(module + "/") ? pkg.slice(module.length + 1) : "").replace(/\/$/, "");
+
+  for (const line of noAnsi(text).split("\n")) {
+    let m: RegExpExecArray | null;
+    if ((m = /^=== (RUN|CONT|NAME|PAUSE)\s+(.*)$/.exec(line))) {
+      cur = m[1] === "PAUSE" || !m[2] ? null : get(m[2]);
+      build = null;
+    } else if ((m = /--- (PASS|FAIL|SKIP): (\S+) \([\d.]+s\)/.exec(line))) {
+      cur = get(m[2]);
+      cur.status = m[1];
+    } else if ((m = /^(ok  |FAIL|\?   )\t(\S+)(.*)$/.exec(line)) || (m = /^(FAIL)\t?(\S+) (\[(?:build|setup) failed\])/.exec(line))) {
+      seen = true;
+      const [, status, pkg, rest] = m;
+      seconds += Number(/([\d.]+)s\b/.exec(rest)?.[1]) || 0;
+      const dir = dirOf(pkg);
+      const names = [...tests.keys()];
+      const before = failures.length;
+      for (const [name, c] of tests) {
+        const kids = names.filter((n) => n.startsWith(name + "/"));
+        // Una prueba con subpruebas se cuenta por ellas, salvo que falle por su cuenta.
+        if (c.status === "PASS") passed += kids.length ? 0 : 1;
+        else if (c.status === "SKIP") skipped++;
+        else if (!kids.some((k) => tests.get(k)!.status === "FAIL") && (c.status === "FAIL" || c.panic)) {
+          const log = c.logs[c.logs.length - 1];
+          const at = c.at ?? (log && { file: `${dir}/${log.file}`, line: log.line });
+          // testify: "Error:  Not equal: …" va debajo de "Error Trace:".
+          const message = c.panic ? `panic: ${c.panic}` : log ? firstLine(/^\s*Error:\s+(.*)$/m.exec(log.text)?.[1] ?? log.text) : "";
+          failures.push({ name, file: at?.file ?? "", line: at?.line, message });
+        }
+      }
+      if (status === "FAIL" && failures.length === before) {
+        const errs = builds.get(pkg) ?? [];
+        const ref = errs.map((l) => ({ l, r: findFileRefs(l).find((x) => x.line) })).find((x) => x.r);
+        failures.push({ name: pkg, file: ref ? absIn(root, ref.r!.path) : "", line: ref?.r?.line, message: firstLine(ref ? ref.l.slice(ref.r!.end).replace(/^:\s*/, "") : panic ? `panic: ${panic}` : rest.trim()) });
+      }
+      tests = new Map();
+      cur = null;
+      build = null;
+      panic = "";
+    } else if ((m = /^# \[?([^\s\]]+)/.exec(line))) {
+      build = builds.get(m[1]) ?? [];
+      builds.set(m[1], build);
+    } else if (build) {
+      build.push(line);
+    } else if ((m = /^panic: (.*)$/.exec(line))) {
+      panic ||= m[1].replace(/ \[recovered.*$/, "");
+      if (cur) cur.panic ??= panic;
+    } else if (cur?.panic && !cur.at && (m = /^\t(.+_test\.go):(\d+)/.exec(line))) {
+      cur.at = { file: m[1], line: Number(m[2]) };
+    } else if (cur && (m = /^\s+([^\s/\\:]+\.go):(\d+): ?(.*)$/.exec(line))) {
+      cur.logs.push({ file: m[1], line: Number(m[2]), text: m[3] });
+    } else if (cur?.logs.length && /^\s{5,}\S/.test(line)) {
+      cur.logs[cur.logs.length - 1].text += "\n" + line;
+    }
+  }
+  return seen ? results(passed, skipped, seconds, failures) : null;
+}
+
+/** Nombre para un programa de pruebas que se cortó (abort, desborde de pila…) sin dar resultado. */
+const CARGO_ABORT = "cargo test: abort";
+
+/** Salida de `cargo test`. Las rutas empiezan en la carpeta del workspace. */
+export function parseCargoTest(text: string, root: string): TestResults | null {
+  const lines = noAnsi(text).split("\n");
+  let passed = 0;
+  let skipped = 0;
+  let seconds = 0;
+  let open = 0; // programas que empezaron y no terminaron
+  let seen = false;
+  const failed: string[] = [];
+  const outputs = new Map<string, string[]>();
+  let block: string[] | null = null;
+  const failures: TestFailure[] = [];
+  const flush = () => {
+    for (const name of failed.splice(0)) {
+      const body = outputs.get(name) ?? [];
+      const i = body.findIndex((l) => /panicked at .+:\d+:\d+:$/.test(l));
+      const at = i >= 0 ? /panicked at (.+):(\d+):\d+:$/.exec(body[i]) : null;
+      const doc = /^(\S+\.rs) - .*\(line (\d+)\)/.exec(name);
+      const side = (k: string) => body.find((l) => new RegExp(`^\\s*${k}: `).test(l))?.trim();
+      const [left, right] = [side("left"), side("right")];
+      const message = firstLine(at ? (body[i + 1] ?? "") : body.join("\n")) + (left && right ? ` (${left}, ${right})` : "");
+      const file = doc?.[1] ?? at?.[1];
+      failures.push({ name, file: file ? absIn(root, file) : "", line: Number(doc?.[2] ?? at?.[2]) || undefined, message });
+    }
+    outputs.clear();
+  };
+  for (const l of lines) {
+    let m: RegExpExecArray | null;
+    if (/^running \d+ tests?$/.test(l)) {
+      seen = true;
+      open++;
+      block = null;
+    } else if ((m = /^test result: \w+\. (\d+) passed; \d+ failed; (\d+) ignored;.*?(?:finished in ([\d.]+)s)?$/.exec(l))) {
+      passed += Number(m[1]);
+      skipped += Number(m[2]);
+      seconds += Number(m[3]) || 0;
+      open--;
+      block = null;
+      flush();
+    } else if ((m = /^---- (.+) stdout ----$/.exec(l))) outputs.set(m[1], (block = []));
+    else if (l === "failures:") block = null;
+    else if (block) block.push(l);
+    else if ((m = /^test (.+?)(?: - should panic)? \.\.\. FAILED/.exec(l))) failed.push(m[1]);
+  }
+  if (!seen) return null;
+  flush();
+  for (; open > 0; open--) failures.push({ name: CARGO_ABORT, file: "", message: "" });
+  return results(passed, skipped, seconds, failures);
+}
+
+/** Resultado de RSpec (--format json). */
+export function parseRspecJson(text: string, root: string): TestResults | null {
+  let v: any;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!v || !Array.isArray(v.examples)) return null;
+  const failures: TestFailure[] = [];
+  let passed = 0;
+  let skipped = 0;
+  for (const e of v.examples) {
+    if (e.status === "passed") passed++;
+    else if (e.status === "pending") skipped++;
+    else {
+      const file = absIn(root, String(e.file_path ?? ""));
+      const line = lineIn((e.exception?.backtrace ?? []).join("\n"), file) ?? e.line_number;
+      failures.push({ name: String(e.full_description ?? e.description ?? ""), file, line, message: firstLine(String(e.exception?.message ?? "")) });
+    }
+  }
+  // Archivos que no cargaron (error de sintaxis, require que falta…).
+  if (Number(v.summary?.errors_outside_of_examples_count) > 0) {
+    for (const m of (v.messages ?? []).map((x: unknown) => noAnsi(String(x))).filter((x: string) => / occurred/i.test(x))) {
+      const ref = findFileRefs(m).find((r) => /_spec\.rb$/.test(r.path));
+      failures.push({ name: ref ? ref.path.split(/[\\/]/).pop()! : "RSpec", file: ref ? absIn(root, ref.path) : "", line: ref ? lineIn(m, ref.path) : undefined, message: firstLine(m) });
+    }
+  }
+  return results(passed, skipped, Number(v.summary?.duration) || 0, failures);
+}
+
+/** Salida de Minitest (y de `rails test`, que imprime cada falla sin número). */
+export function parseMinitest(text: string, root: string): TestResults | null {
+  const clean = noAnsi(text);
+  let runs = 0;
+  let bad = 0;
+  let skipped = 0;
+  let seen = false;
+  for (const m of clean.matchAll(/^(\d+) (?:runs|tests), \d+ assertions, (\d+) failures, (\d+) errors, (\d+) skips/gm)) {
+    seen = true;
+    runs += Number(m[1]);
+    bad += Number(m[2]) + Number(m[3]);
+    skipped += Number(m[4]);
+  }
+  if (!seen) return null;
+  const failures: TestFailure[] = [];
+  for (const m of clean.matchAll(/^(?:\s*\d+\) )?(?:Failure|Error):\n(\S+#.+?)(?: \[(.+?):(\d+)\])?:\n([\s\S]*?)(?=\n\s*\n|\s*$(?![\s\S]))/gm)) {
+    const ref = m[2] ? null : findFileRefs(m[4]).find((r) => r.line && /(_test|test_[^\\/]*)\.rb$/.test(r.path));
+    const path = m[2] ?? ref?.path;
+    failures.push({ name: m[1], file: path ? absIn(root, path) : "", line: Number(m[3]) || ref?.line, message: firstLine(m[4]) });
+  }
+  const seconds = [...clean.matchAll(/^Finished in ([\d.]+)s/gm)].reduce((n, m) => n + Number(m[1]), 0);
+  return { ...results(Math.max(0, runs - bad - skipped), skipped, seconds, failures), failed: Math.max(bad, failures.length) };
+}
+
 /** Comando para correr un archivo, desde la carpeta del proyecto. null = no se sabe correr. */
-export function runFileCommand(path: string, p: Pick<ProjectInfo, "root" | "node_pm" | "python_pm"> | null, windows = isWin): string | null {
+export function runFileCommand(path: string, p: (Pick<ProjectInfo, "root" | "node_pm" | "python_pm"> & Partial<Pick<ProjectInfo, "langs" | "test_kind" | "scripts">>) | null, windows = isWin): string | null {
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
-  const rel = quoteArg(p ? relPath(path, p.root) : path, windows);
+  const q = (s: string) => quoteArg(s, windows);
+  const raw = p ? relPath(path, p.root) : path;
+  const rel = q(raw);
   const pm = p?.node_pm ?? null;
   if (ext === "py") return pyRun(p?.python_pm ?? null, `${windows ? "python" : "python3"} ${rel}`);
   if (["js", "mjs", "cjs"].includes(ext)) return pm === "bun" ? `bun ${rel}` : pm === "deno" ? `deno run ${rel}` : `node ${rel}`;
@@ -303,15 +598,44 @@ export function runFileCommand(path: string, p: Pick<ProjectInfo, "root" | "node
   if (ext === "sh" || ext === "bash") return `bash ${rel}`;
   if (ext === "zsh") return `zsh ${rel}`;
   if (ext === "ps1") return `pwsh -File ${rel}`;
-  if (ext === "go") return `go run ${rel}`;
-  if (ext === "rb") return `ruby ${rel}`;
-  if (ext === "php") return `php ${rel}`;
+  if (ext === "go") {
+    // Un programa de Go es toda la carpeta, no un solo archivo.
+    if (!p?.langs?.includes("go") || raw === path) return `go run ${rel}`;
+    const dir = raw.includes("/") ? q("./" + raw.replace(/\/[^/]*$/, "")) : ".";
+    return raw.endsWith("_test.go") ? `go test ${dir}` : `go run ${dir}`;
+  }
+  if (ext === "rs") {
+    if (!p?.langs?.includes("rust")) return null;
+    const m = /^(src\/bin|examples|tests)\/([^/]+?)(?:\.rs|\/main\.rs)$/.exec(raw);
+    if (m) return m[1] === "tests" ? `cargo test --test ${q(m[2])}` : `cargo run --${m[1] === "examples" ? "example" : "bin"} ${q(m[2])}`;
+    // El resto del código corre con el programa del paquete; una librería no se corre.
+    return p.scripts?.find((s) => s.source === "cargo" && s.command.startsWith("cargo run"))?.command ?? null;
+  }
+  if (ext === "rb") {
+    if (p?.test_kind === "rspec" && raw.endsWith("_spec.rb")) return `bundle exec rspec ${rel}`;
+    if (p?.test_kind === "rails" && raw.endsWith("_test.rb")) return `${railsBin(windows)} test ${rel}`;
+    return `ruby ${rel}`;
+  }
+  if (ext === "php") {
+    const tests = p?.test_kind === "phpunit" || p?.test_kind === "pest";
+    return tests && /Test\.php$/.test(raw) ? `php vendor/bin/${p!.test_kind} ${rel}` : `php ${rel}`;
+  }
   return null;
 }
 
+export interface DepCommand { kind: "outdated" | "audit"; lang: string; command: string }
+
+/** Dependencias desactualizadas y vulnerables de cada lenguaje. */
+const LANG_DEPS: Record<string, [string, string]> = {
+  go: ["go list -u -m -f '{{if and .Update (not .Indirect)}}{{.}}{{end}}' all", "go run golang.org/x/vuln/cmd/govulncheck@latest ./..."],
+  rust: ["cargo update --dry-run --verbose", "cargo audit"],
+  php: ["composer outdated --direct", "composer audit"],
+  ruby: ["bundle outdated", "bundle exec bundle-audit check --update"],
+};
+
 /** Revisar dependencias desactualizadas y vulnerables con el gestor del proyecto. */
-export function depCommands(p: Pick<ProjectInfo, "node_pm" | "python_pm" | "venv" | "test_kind"> & { hasPython?: boolean }): { kind: "outdated" | "audit"; lang: "js" | "py"; command: string }[] {
-  const out: { kind: "outdated" | "audit"; lang: "js" | "py"; command: string }[] = [];
+export function depCommands(p: Pick<ProjectInfo, "node_pm" | "python_pm" | "venv" | "test_kind"> & { hasPython?: boolean; langs?: string[] }): DepCommand[] {
+  const out: DepCommand[] = [];
   const pm = p.node_pm;
   if (pm && pm !== "deno") {
     out.push({ kind: "outdated", lang: "js", command: `${pm} outdated` });
@@ -321,6 +645,10 @@ export function depCommands(p: Pick<ProjectInfo, "node_pm" | "python_pm" | "venv
     const py = p.python_pm;
     out.push({ kind: "outdated", lang: "py", command: py === "uv" ? "uv pip list --outdated" : py === "poetry" ? "poetry show --outdated" : py === "pdm" ? "pdm outdated" : py === "pipenv" ? "pipenv update --outdated" : "pip list --outdated" });
     out.push({ kind: "audit", lang: "py", command: py === "uv" ? "uvx pip-audit" : "pip-audit" });
+  }
+  for (const lang of p.langs ?? []) {
+    const c = LANG_DEPS[lang];
+    if (c) out.push({ kind: "outdated", lang, command: c[0] }, { kind: "audit", lang, command: c[1] });
   }
   return out;
 }
