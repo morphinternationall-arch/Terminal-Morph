@@ -125,3 +125,122 @@ describe("correr archivos y dependencias de otros lenguajes", () => {
     expect(refs("app/a.rb:7:in 'x': boom (RuntimeError)")).toEqual([["app/a.rb", 7]]);
   });
 });
+
+describe("Java, Kotlin y C#", () => {
+  const app = "/srv/mvn/uno/src/test/java/com/ana/AppTest.java";
+
+  it("Maven: junta los reportes y ubica el archivo de cada clase", () => {
+    const p = proyecto("maven", "mvn", { build: "./mvnw" });
+    const r = parseTestResults(salida("maven.json"), p)!;
+    expect(resumen(r)).toEqual([2, 4, 1]);
+    expect(fallas(r)).toEqual(expect.arrayContaining([
+      ["AppTest.revienta", app, 13, "IllegalStateException: boom"],
+      ["AppTest.mal", app, 11, "expected: <3> but was: <2>"],
+      ["AppTest.datos(int)[2]", app, 15, "expected: <1> but was: <2>"],
+      ["AppTest.Dentro.otra", app, 16, "adentro"],
+    ]));
+    const dos = { ...r, failures: r.failures.filter((f) => /mal|datos/.test(f.name)) };
+    expect(testCommand(p, "/tmp/r.json", dos, false)).toBe("./mvnw test --fail-at-end '-Dtest=com.ana.AppTest#mal+datos' '-Dsurefire.failIfNoSpecifiedTests=false'");
+    expect(testCommand(p, "/tmp/r.json", null, false)).toBe("./mvnw test --fail-at-end");
+    expect(parseTestResults("{}", p)).toBeNull();
+  });
+
+  it("Gradle: repite por módulo, también nombres con espacios y pruebas con parámetros", () => {
+    const p = proyecto("gradle", "gr", { build: "./gradlew" });
+    const r = parseTestResults(salida("gradle.json"), p)!;
+    expect(resumen(r)).toEqual([3, 5, 1]);
+    expect(r.failures.map((f) => f.name)).toContain("AppTest.datos [2] 2");
+    const k = r.failures.filter((f) => f.name.startsWith("KTest"));
+    expect(k).toEqual([{ name: "KTest.suma con espacios", file: "/srv/gr/app/src/test/kotlin/com/ana/KTest.kt", line: 8, message: "expected: <3> but was: <2>", id: "com.ana.KTest#suma con espacios" }]);
+    expect(testCommand(p, "/tmp/r.json", { ...r, failures: k }, false)).toBe("./gradlew :app:cleanTest :app:test --tests 'com.ana.KTest.suma con espacios' --continue");
+    // Sin saber el módulo de alguna, se corren todas.
+    expect(testCommand(p, "/tmp/r.json", { ...r, failures: [{ ...k[0], file: "" }] }, false)).toBe("./gradlew cleanTest test --continue");
+  });
+
+  it(".NET: lee los .trx", () => {
+    const p = proyecto("dotnet", "net");
+    const r = parseTestResults(salida("dotnet.json"), p)!;
+    expect(resumen(r)).toEqual([2, 2, 1]);
+    const f = "/srv/net/tests/Api.Tests/UnitTest1.cs";
+    expect(fallas(r)).toEqual(expect.arrayContaining([
+      ["SumaTests.Mal", f, 9, "Assert.Equal() Failure: Values differ (Expected: 3, Actual: 2)"],
+      ["SumaTests.Datos(n: 2)", f, 12, "Assert.Equal() Failure: Values differ (Expected: 1, Actual: 2)"],
+    ]));
+    const mal = { ...r, failures: r.failures.filter((x) => x.name.endsWith("Mal")) };
+    expect(testCommand(p, "/tmp/r.trx", mal, false)).toBe("dotnet test --logger trx --results-directory /tmp/r.trx --filter 'FullyQualifiedName~Api.Tests.SumaTests.Mal'");
+  });
+
+  it("corre archivos con el programa del proyecto", () => {
+    const base = { root: "/p", node_pm: null, python_pm: null };
+    const gradle = { ...base, build: "./gradlew", scripts: [{ source: "gradle", name: "run", command: "./gradlew run", detail: "" }] };
+    expect(runFileCommand("/p/app/src/main/kotlin/com/ana/App.kt", gradle, false)).toBe("./gradlew run");
+    expect(runFileCommand("/p/app/src/test/kotlin/com/ana/KTest.kt", gradle, false)).toBe("./gradlew :app:test --tests com.ana.KTest");
+    const maven = { ...base, build: "mvn", scripts: [] };
+    expect(runFileCommand("/p/uno/src/main/java/com/ana/App.java", maven, false)).toBe("mvn -q compile exec:java -pl uno '-Dexec.mainClass=com.ana.App'");
+    expect(runFileCommand("/p/uno/src/main/java/com/ana/Precio.java", maven, false)).toBeNull();
+    expect(runFileCommand("/x/Hola.java", null, false)).toBe("java /x/Hola.java");
+    const run = (d: string) => ({ source: "dotnet", name: "run " + d, command: `dotnet run --project src/${d}`, detail: "" });
+    const net = { ...base, langs: ["csharp"], test_kind: "dotnet", scripts: [run("Api"), run("Cli")] };
+    expect(runFileCommand("/p/src/Cli/Program.cs", net, false)).toBe("dotnet run --project src/Cli");
+    expect(runFileCommand("/p/src/Lib/X.cs", net, false)).toBeNull();
+    expect(runFileCommand("/p/tests/SumaTests.cs", net, false)).toBe("dotnet test --filter 'FullyQualifiedName~SumaTests'");
+  });
+
+  it("reconoce las rutas de sus errores", () => {
+    const refs = (s: string) => findFileRefs(s).map((r) => [r.path, r.line, r.col]);
+    expect(refs("[ERROR] /srv/a/App.java:[12,5] ';' expected")).toEqual([["/srv/a/App.java", 12, 5]]);
+    expect(refs("/srv/a/Program.cs(3,9): error CS1002: ; expected")).toEqual([["/srv/a/Program.cs", 3, 9]]);
+    expect(refs("   at T.Mal() in /srv/a/T.cs:line 9")).toEqual([["/srv/a/T.cs", 9, undefined]]);
+    expect(refs("e: file:///srv/a/App.kt:3:5 Unresolved reference")).toEqual([["/srv/a/App.kt", 3, 5]]);
+  });
+});
+
+describe("C, C++ y Swift", () => {
+  it("CTest: busca el error en lo que imprimió la prueba", () => {
+    const p = proyecto("ctest", "c", { cmake_dir: "build" });
+    const r = parseTestResults(salida("ctest.json"), p)!;
+    expect(resumen(r)).toEqual([1, 2, 0]);
+    expect(fallas(r)).toEqual([
+      ["suma", "/srv/c/tests/suma_test.cpp", 3, "int main(): Assertion `1 + 1 == 3' failed."],
+      ["muere", "", undefined, "SEGFAULT"],
+    ]);
+    expect(testCommand(p, "/tmp/r.xml", r, false)).toBe("cmake -B build && cmake --build build && ctest --test-dir build --rerun-failed --output-on-failure --output-junit /tmp/r.xml");
+    expect(testCommand(p, "r.xml", null, true)).toBe("cmake -B build; if ($?) { cmake --build build; if ($?) { ctest --test-dir build -C Debug --output-on-failure --output-junit r.xml } }");
+    const uno = (out: string) => fallas(parseTestResults(JSON.stringify({ reports: [`<testsuite><testcase name="x" status="fail"><failure message="Failed"/><system-out>${out}</system-out></testcase></testsuite>`], sources: ["/srv/c/t/a.cpp"] }), p)!)[0];
+    expect(uno("/srv/c/t/a.cpp:12: Failure\nExpected equality of these values:\n  1\n")).toEqual(["x", "/srv/c/t/a.cpp", 12, "Expected equality of these values:"]);
+    expect(uno("Assertion failed: (1 == 2), function main, file a.cpp, line 3.")).toEqual(["x", "/srv/c/t/a.cpp", 3, "Assertion failed: (1 == 2), function main"]);
+  });
+
+  it("Swift: XCTest y Swift Testing en la misma corrida", () => {
+    const p = proyecto("swift", "sw");
+    const r = parseTestResults(salida("swift.json"), p)!;
+    expect(resumen(r)).toEqual([2, 5, 2]);
+    const dir = "/srv/sw/Tests/CalcTests/";
+    expect(fallas(r)).toEqual([
+      ["ViejaTests.testLanza", "", undefined, 'threw error "Error Domain=boom Code=1 "(null)""'],
+      ["ViejaTests.testMal", dir + "ViejaTests.swift", 7, 'XCTAssertEqual failed: ("2") is not equal to ("3")'],
+      ["datos(n:)", dir + "NuevaTests.swift", 10, "(n → 2) == 1"],
+      ["con nombre", dir + "NuevaTests.swift", 9, "adentro"],
+      ["mal()", dir + "NuevaTests.swift", 7, "(suma(1, 1) → 2) == 3"],
+    ]);
+    const f = r.failures.filter((x) => /[mM]al/.test(x.name));
+    expect(testCommand(p, "/tmp/r.txt", { ...r, failures: f }, false)).toBe("swift test --filter 'ViejaTests[./]testMal|[./]mal\\(' 2>&1 | tee /tmp/r.txt");
+    // Una con nombre propio no se puede filtrar: se corren todas.
+    expect(testCommand(p, "/tmp/r.txt", r, false)).toBe("swift test 2>&1 | tee /tmp/r.txt");
+    // En macOS los nombres vienen como en Objective-C.
+    const mac = "/p/T.swift:4: error: -[CalcTests.ViejaTests testMal] : XCTAssertTrue failed\nTest Case '-[CalcTests.ViejaTests testMal]' failed (0.002 seconds).\n";
+    expect(fallas(parseTestResults(JSON.stringify({ reports: [mac], sources: [] }), p)!)).toEqual([["ViejaTests.testMal", "/p/T.swift", 4, "XCTAssertTrue failed"]]);
+  });
+
+  it("corre archivos", () => {
+    const base = { root: "/p", node_pm: null, python_pm: null };
+    const cm = (n: string, detail: string) => ({ source: "cmake", name: n, command: `cmake -B build && cmake --build build --target ${n} && ./build/${n}`, detail });
+    const cpp = { ...base, langs: ["cpp"], scripts: [cm("a", "src/a.cpp util.cpp"), cm("b", "src/b.cpp")] };
+    expect(runFileCommand("/p/src/b.cpp", cpp, false)).toMatch(/\.\/build\/b$/);
+    expect(runFileCommand("/p/src/otro.cpp", cpp, false)).toBeNull();
+    expect(runFileCommand("/x/hola.c", null, false)).toBe("cc /x/hola.c -o /tmp/hola.morph && /tmp/hola.morph");
+    const swift = { ...base, langs: ["swift"], scripts: [{ source: "swift", name: "run", command: "swift run", detail: "" }] };
+    expect(runFileCommand("/p/Sources/app/main.swift", swift, false)).toBe("swift run");
+    expect(runFileCommand("/x/hola.swift", null, false)).toBe("swift /x/hola.swift");
+  });
+});
