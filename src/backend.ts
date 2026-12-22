@@ -15,6 +15,8 @@ export interface SpawnOptions {
   shell?: string;
   /** Activar solo el venv / la versión de Node del proyecto (MORPH_AUTOENV). */
   autoEnv?: boolean;
+  /** Variables de entorno extra. */
+  env?: Record<string, string>;
 }
 
 export interface PtyBackend {
@@ -43,6 +45,7 @@ class TauriBackend implements PtyBackend {
       inputColor: opts.inputColor ?? null,
       shell: opts.shell || null,
       autoEnv: opts.autoEnv ?? true,
+      env: opts.env ?? null,
     });
   }
   async attach(id: number, cols: number, rows: number, onData: (d: Uint8Array | string) => void) {

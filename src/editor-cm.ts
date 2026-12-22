@@ -7,6 +7,10 @@ import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutt
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { acceptCompletion, autocompletion } from "@codemirror/autocomplete";
 import { tags as t } from "@lezer/highlight";
+import { debugKind } from "./debug";
+import { debugExtension } from "./debug-cm";
+
+export { markStopped } from "./debug-cm";
 import { lspSlot } from "./lsp-cm";
 
 export { clearServer, countProblems, lspSlot, nextProblem, Servers } from "./lsp-cm";
@@ -61,6 +65,7 @@ export async function createState(text: string, path: string, onChange: () => vo
   return EditorState.create({
     doc: text,
     extensions: [
+      ...(debugKind(path, null) ? [debugExtension(path)] : []),
       lineNumbers(),
       highlightActiveLineGutter(),
       foldGutter(),

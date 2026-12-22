@@ -70,6 +70,7 @@ pub fn pty_spawn(
     input_color: Option<String>,
     shell: Option<String>,
     auto_env: Option<bool>,
+    env: Option<HashMap<String, String>>,
 ) -> Result<u32, String> {
     let pair = native_pty_system()
         .openpty(PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 })
@@ -90,6 +91,9 @@ pub fn pty_spawn(
     cmd.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
     // Activar solo el venv de Python / la versión de Node al entrar a un proyecto.
     cmd.env("MORPH_AUTOENV", if auto_env.unwrap_or(true) { "1" } else { "0" });
+    for (k, v) in env.unwrap_or_default() {
+        cmd.env(k, v);
+    }
     if !cfg!(windows) && std::env::var_os("LANG").is_none() {
         cmd.env("LANG", "es_MX.UTF-8");
     }

@@ -19,6 +19,7 @@ import { deserialize, namedWorkspaces, serialize, workspaceStore, type NamedWork
 import { ArchiveStore } from "./archive";
 import { setLang, t } from "./i18n";
 import { Sidebar } from "./sidebar";
+import { DebugPanel } from "./debug-panel";
 import { dev, envBadge, parseTestResults, resultExt, runFileCommand, testCommand, type ProjectInfo } from "./devtools";
 import { baseName, formatMetrics, localUrl, shellQuote, tools, type Listener, type Metrics } from "./tools";
 import { applyUiTheme, resolveTheme } from "./themes";
@@ -56,6 +57,7 @@ export class App {
   private settingsPanel: SettingsPanel;
   private sidebar: Sidebar;
   private editor: Editor;
+  private debugPanel: DebugPanel;
   private review: Review;
   private logs: LogViewer;
   private palette = new Palette();
@@ -85,7 +87,23 @@ export class App {
         return runFileCommand(path, p && isInside(path, p.root) ? p : null);
       },
       runFile: (path) => void this.runFile(path),
+      canDebug: (path) => {
+        const p = this.sidebar?.currentProject();
+        return DebugPanel.supports(path, p && isInside(path, p.root) ? p : null);
+      },
+      debugFile: (path) => void this.debugPanel.start(path),
     });
+    this.debugPanel = new DebugPanel({
+      settings: () => this.store.get(),
+      showStop: async (path, line) => {
+        this.review?.hide();
+        this.logs?.hide();
+        await this.editor.showStop(path, line);
+      },
+      clearStop: () => this.editor.clearStop(),
+      openFile: (path, line, col) => void this.editor.open(path, line, col),
+    });
+    this.editor.addPanel(this.debugPanel.el);
     this.sidebar = new Sidebar({
       openTab: (cwd, input) => this.newTab(cwd, input),
       type: (text) => {
@@ -182,10 +200,12 @@ export class App {
         this.sidebar.render();
         this.renderTabs();
         this.editor.refresh();
+        this.debugPanel.refresh();
         if (this.review.isVisible() && this.review.current) void this.review.open(this.review.current);
       }
       this.applyLook(s);
       this.allPanes().forEach((p) => p.applySettings(s));
+      this.debugPanel.applySettings(s);
       this.eco = !shouldSave(s.perfMode, this.onBattery, this.cpuHistory); // fuerza a recalcular
       this.updateEco();
       if (this.lastMetrics) this.showMetrics(this.lastMetrics);
@@ -1249,6 +1269,19 @@ export class App {
   private onEditorKey(e: KeyboardEvent): boolean {
     const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey;
     const k = e.key.toLowerCase();
+    // F5 siempre es nuestra: en Windows recargaría la ventana.
+    if (e.key === "F5" && !mod && !e.altKey) {
+      if (e.shiftKey) this.debugPanel.stop();
+      else if (this.debugPanel.active) this.debugPanel.togglePause();
+      else void this.editor.debugCurrent();
+      return true;
+    }
+    if (this.debugPanel.paused && !mod && !e.altKey && (e.key === "F10" || e.key === "F11")) {
+      this.debugPanel.step(e.key === "F10" ? "over" : e.shiftKey ? "out" : "in");
+      return true;
+    }
+    // En la terminal y los campos del depurador, Esc es suya.
+    if (e.key === "Escape" && this.debugPanel.hasFocus()) return false;
     if (mod && (k === "s" || e.code === "KeyS")) void this.editor.save();
     else if (mod && (k === "w" || e.code === "KeyW")) this.editor.closeCurrent();
     else if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".cm-panel, .cm-tooltip-autocomplete")) this.editor.hide();

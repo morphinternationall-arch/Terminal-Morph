@@ -74,6 +74,8 @@ export class Pane {
   private marks = false;
   private settings: Settings;
   title = "shell";
+  /** Variables de entorno extra para el shell (el depurador). */
+  extraEnv?: Record<string, string>;
   /** Shell propio de esta pestaña (p. ej. cmd); vacío = el de Ajustes. */
   shell = "";
   /** Comando enviado a cmd, esperando el salto de línea para marcar su inicio. */
@@ -359,6 +361,7 @@ export class Pane {
         inputColor: this.settings.inputColor,
         shell: this.startedShell || undefined,
         autoEnv: this.settings.autoEnv,
+        env: this.extraEnv,
       });
       if (this.disposed) backend.kill(this.ptyId);
       else if (initialInput) backend.write(this.ptyId, initialInput);
