@@ -79,6 +79,7 @@ export class App {
       onChange: () => this.sidebar?.refreshEditor(),
       onHide: () => this.tab?.focused.focus(),
       formatOnSave: () => this.store.get().formatOnSave,
+      suggestions: () => this.store.get().suggestions,
       runCommand: (path) => {
         const p = this.sidebar?.currentProject();
         return runFileCommand(path, p && isInside(path, p.root) ? p : null);
@@ -168,7 +169,12 @@ export class App {
     setLang(store.get().language);
     this.applyStaticTexts();
     let lang = store.get().language;
+    let suggestions = store.get().suggestions;
     store.subscribe((s) => {
+      if (s.suggestions !== suggestions) {
+        suggestions = s.suggestions;
+        this.editor.refresh();
+      }
       if (s.language !== lang) {
         lang = s.language;
         setLang(lang);
@@ -185,6 +191,9 @@ export class App {
       if (this.lastMetrics) this.showMetrics(this.lastMetrics);
       this.renderStatus();
     });
+
+    // Al volver a la ventana, el proyecto pudo cambiar desde otro programa.
+    window.addEventListener("focus", () => this.editor.recheck());
 
     const plus = document.getElementById("new-tab")!;
     plus.addEventListener("click", () => this.newTab());
@@ -1242,7 +1251,7 @@ export class App {
     const k = e.key.toLowerCase();
     if (mod && (k === "s" || e.code === "KeyS")) void this.editor.save();
     else if (mod && (k === "w" || e.code === "KeyW")) this.editor.closeCurrent();
-    else if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".cm-panel")) this.editor.hide();
+    else if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".cm-panel, .cm-tooltip-autocomplete")) this.editor.hide();
     else return false;
     return true;
   }

@@ -599,7 +599,7 @@ impl Formatter {
 
 /// PATH de tu shell de login (las apps abiertas desde el Finder no lo heredan:
 /// sin esto no se encuentran node, ruff ni black). Se calcula una vez.
-fn user_path() -> Option<std::ffi::OsString> {
+pub fn user_path() -> Option<std::ffi::OsString> {
     static CACHE: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
