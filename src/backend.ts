@@ -5,6 +5,7 @@
  */
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { stripClearLine } from "./tools";
 
 export interface SpawnOptions {
   cwd?: string;
@@ -81,7 +82,12 @@ class DemoBackend implements PtyBackend {
   write(id: number, data: string) {
     const s = this.sessions.get(id);
     if (!s) return;
-    for (const ch of data) {
+    const text = stripClearLine(data);
+    if (text !== data) {
+      s.out("\b \b".repeat(s.line.length));
+      s.line = "";
+    }
+    for (const ch of text) {
       if (ch === "\r") {
         const cmd = s.line.trim();
         if (!cmd) s.out("\r\n");
