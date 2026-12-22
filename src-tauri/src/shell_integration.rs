@@ -199,6 +199,20 @@ fn install(dir: &Path) -> std::io::Result<()> {
     write_if_changed(&dir.join("morph.bash"), BASH_RC)
 }
 
+/// Dónde quedó de verdad una carpeta. En la app de Microsoft Store, Windows
+/// desvía lo que la app escribe en AppData a una carpeta privada del paquete,
+/// y los shells, que corren fuera de él, no la verían en la ruta original.
+fn real_path(dir: PathBuf) -> PathBuf {
+    if !crate::system::is_store_app() {
+        return dir;
+    }
+    let Ok(real) = std::fs::canonicalize(dir.join("morph.bash")) else { return dir };
+    let s = real.to_string_lossy();
+    // Sin el prefijo \\?\ que agrega Windows: bash y WSL no lo entienden.
+    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    Path::new(s).parent().map(Path::to_path_buf).unwrap_or(dir)
+}
+
 /// Arma el comando del shell con la integración de Terminal Morph. Si algo
 /// falla al prepararla, se abre el shell normal.
 pub fn build_command(shell: &str, style: &InputStyle, data_dir: Option<PathBuf>, cwd: Option<&str>) -> CommandBuilder {
@@ -210,6 +224,7 @@ pub fn build_command(shell: &str, style: &InputStyle, data_dir: Option<PathBuf>,
     let kind = kind_of(shell);
     let dir = data_dir.map(|d| d.join("shell-integration"));
     let ready = dir.as_deref().map(|d| install(d).is_ok()).unwrap_or(false);
+    let dir = dir.map(|d| if ready { real_path(d) } else { d });
 
     match (kind, ready) {
         (ShellKind::Zsh, true) => {
@@ -380,7 +395,9 @@ mod windows_reales {
 
     /// Abre el shell con la integración, escribe cada texto y devuelve todo lo que imprimió.
     fn escribir(shell: &str, textos: &[&str]) -> String {
-        let dir = std::env::temp_dir().join(format!("morph-win-{}-{}", std::process::id(), Path::new(shell).file_stem().unwrap().to_string_lossy()));
+        // En AppData, como la app: ahí es donde el paquete de la tienda desvía lo que se escribe.
+        let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let dir = base.join(format!("morph-win-{}-{}", std::process::id(), Path::new(shell).file_stem().unwrap().to_string_lossy()));
         let pair = native_pty_system().openpty(PtySize { rows: 30, cols: 120, pixel_width: 0, pixel_height: 0 }).unwrap();
         let cmd = build_command(shell, &InputStyle::default(), Some(dir.clone()), None);
         let mut child = pair.slave.spawn_command(cmd).unwrap();
@@ -462,6 +479,18 @@ mod windows_reales {
         let s = correr("cmd.exe");
         assert!(s.contains("]7;file://localhost/"), "falta la carpeta");
         assert!(s.contains("]133;D"), "falta el fin del comando");
+        assert!(marcas(&s) >= 2, "faltan prompts");
+    }
+
+    #[test]
+    fn windows_git_bash() {
+        let bash = Path::new(&std::env::var("ProgramFiles").unwrap_or_default()).join("Git\\bin\\bash.exe");
+        if !bash.is_file() {
+            println!("Git Bash no está instalado: se omite");
+            return;
+        }
+        let s = correr(&bash.to_string_lossy());
+        assert!(s.contains("]133;C"), "bash no cargó la integración");
         assert!(marcas(&s) >= 2, "faltan prompts");
     }
 

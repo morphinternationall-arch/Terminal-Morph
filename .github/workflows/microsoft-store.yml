@@ -20,8 +20,14 @@ concurrency:
 
 jobs:
   msix:
-    name: Paquete para Microsoft Store
-    runs-on: windows-latest
+    name: Paquete para Microsoft Store (${{ matrix.os }})
+    # 2022 se comporta como Windows 10 y 2025 como Windows 11: el trato que
+    # Windows da a los programas que abre un paquete cambió entre versiones.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -48,7 +54,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: Terminal-Morph-Microsoft-Store
+          name: Terminal-Morph-Microsoft-Store-${{ matrix.os }}
           path: |
             src-tauri/target/msix/*.msix
             src-tauri/target/msix/captura.png
