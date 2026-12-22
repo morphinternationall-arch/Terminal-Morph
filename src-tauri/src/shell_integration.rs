@@ -103,6 +103,14 @@ const PWSH_ENV: &str = "$global:__morphEnvKey = ''; $global:__morphEnvVenv = '';
      $vn = ''; if ($env:VIRTUAL_ENV) { $vn = Split-Path -Leaf $env:VIRTUAL_ENV }; \
      [char]27 + ']1717;env;py=' + $py + ';venv=' + $vn + ';node=' + $nv + [char]7 } catch { '' } }; ";
 
+/// La app borra la línea con Ctrl+Inicio antes de escribir un comando (ver
+/// clearLineKeys en tools.ts). Solo el modo Windows de PSReadLine lo trae
+/// asignado: aquí se asigna también para quien usa el modo Emacs o Vi. La
+/// función se llama BackwardDeleteLine en PSReadLine 2.0 (PowerShell 5.1).
+const PWSH_CLEAR_LINE: &str = "if ($env:OS -eq 'Windows_NT' -and (Get-Module PSReadLine)) { \
+     try { Set-PSReadLineKeyHandler -Chord Ctrl+Home -Function BackwardDeleteInput -ErrorAction Stop } \
+     catch { try { Set-PSReadLineKeyHandler -Chord Ctrl+Home -Function BackwardDeleteLine -ErrorAction Stop } catch { } } }; ";
+
 fn pwsh_setup(style: &InputStyle) -> String {
     // Sin comillas dobles: así el argumento sobrevive intacto a la línea de
     // comandos de Windows.
@@ -127,15 +135,7 @@ fn pwsh_setup(style: &InputStyle) -> String {
          if ($l -and $l.Trim()) { $global:__morphRan = $true; $t = $l -replace '[\\x00-\\x1f\\x7f]',' '; \
          [Console]::Write([char]27 + ']1717;cmd;' + $t + [char]7 + [char]27 + ']133;C' + [char]7) }; $l } }; ",
     );
-    // La app borra la línea con Ctrl+Inicio antes de escribir un comando (ver
-    // clearLineKeys en tools.ts). Solo el modo Windows de PSReadLine lo trae
-    // asignado: aquí se asigna también para quien usa el modo Emacs o Vi. La
-    // función se llama BackwardDeleteLine en PSReadLine 2.0 (PowerShell 5.1).
-    s.push_str(
-        "if ($env:OS -eq 'Windows_NT' -and (Get-Module PSReadLine)) { \
-         try { Set-PSReadLineKeyHandler -Chord Ctrl+Home -Function BackwardDeleteInput -ErrorAction Stop } \
-         catch { try { Set-PSReadLineKeyHandler -Chord Ctrl+Home -Function BackwardDeleteLine -ErrorAction Stop } catch { } } }; ",
-    );
+    s.push_str(PWSH_CLEAR_LINE);
     let sgr = style.sgr();
     if !sgr.is_empty() {
         // "Default" es también el color con el que PSReadLine borra (escribe
@@ -473,10 +473,9 @@ mod windows_reales {
         for shell in [Some("powershell.exe".to_string()), pwsh7()].into_iter().flatten() {
             for modo in ["Windows", "Emacs", "Vi"] {
                 // Como si el perfil del usuario eligiera el modo de edición: se
-                // cambia y se vuelve a cargar la integración.
-                let setup = pwsh_setup(&InputStyle::default());
+                // cambia (eso borra las teclas asignadas) y se asignan otra vez.
                 let archivo = std::env::temp_dir().join(format!("morph-modo-{}-{modo}.ps1", std::process::id()));
-                std::fs::write(&archivo, format!("Set-PSReadLineOption -EditMode {modo}; {setup}")).unwrap();
+                std::fs::write(&archivo, format!("Set-PSReadLineOption -EditMode {modo}; {PWSH_CLEAR_LINE}")).unwrap();
                 let cargar = format!("Invoke-Expression (Get-Content -Raw '{}')\r", archivo.display());
                 let s = escribir(
                     &shell,
