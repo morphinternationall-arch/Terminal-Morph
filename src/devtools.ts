@@ -13,18 +13,20 @@ export interface ProjectInfo {
   venv_python: string | null;
   scripts: Script[];
   runtimes: Runtime[];
-  /** Con qué se corren las pruebas: vitest, jest, pytest, go, cargo, phpunit, pest, rspec, rails o minitest. */
+  /** Con qué se corren las pruebas: vitest, jest, pytest, go, cargo, phpunit, pest, rspec, rails, minitest, maven, gradle o dotnet. */
   test_kind: string | null;
-  /** Otros lenguajes del proyecto: go, rust, php, ruby. */
+  /** Otros lenguajes del proyecto: go, rust, php, ruby, java, kotlin, csharp, fsharp. */
   langs: string[];
   /** Ruta del módulo de Go, para ubicar los archivos de cada paquete. */
   go_module: string | null;
   /** Workspace de Cargo: ahí empiezan las rutas de sus errores. */
   cargo_root: string | null;
+  /** Cómo se llama a Maven o Gradle en el proyecto (./gradlew, mvn…). */
+  build: string | null;
 }
 
 /** Nombre de cada lenguaje para mostrar. */
-export const LANG_NAMES: Record<string, string> = { js: "JS", py: "Python", node: "Node", python: "Python", go: "Go", rust: "Rust", php: "PHP", ruby: "Ruby" };
+export const LANG_NAMES: Record<string, string> = { js: "JS", py: "Python", node: "Node", python: "Python", go: "Go", rust: "Rust", php: "PHP", ruby: "Ruby", java: "Java", kotlin: "Kotlin", csharp: "C#", fsharp: "F#", dotnet: ".NET" };
 
 const demoProject: ProjectInfo = {
   root: "/demo",
@@ -44,6 +46,7 @@ const demoProject: ProjectInfo = {
   langs: [],
   go_module: null,
   cargo_root: null,
+  build: null,
 };
 
 const demoResults = JSON.stringify({
@@ -67,8 +70,8 @@ export const dev = {
   formatText: (path: string, text: string): Promise<string | null> =>
     isTauri() ? invoke<string | null>("format_text", { path, text }) : Promise.resolve(null),
   /** Resultado de pruebas guardado por el corredor (en el modo demostración, uno de ejemplo). */
-  readResult: (path: string): Promise<string> =>
-    isTauri() ? invoke<string>("read_test_result", { path }) : Promise.resolve(demoResults),
+  readResult: (path: string, p: Pick<ProjectInfo, "root" | "test_kind">, since: number): Promise<string> =>
+    isTauri() ? (manyReports(p.test_kind) ? invoke<string>("read_test_reports", { root: p.root, kind: p.test_kind, out: path, since }) : invoke<string>("read_test_result", { path })) : Promise.resolve(demoResults),
   filesExist: (paths: string[]): Promise<boolean[]> =>
     isTauri() ? invoke<boolean[]>("files_exist", { paths }).catch(() => paths.map(() => false)) : Promise.resolve(paths.map((p) => p.startsWith("/demo/"))),
 };
@@ -118,10 +121,10 @@ export interface FileRef {
   col?: number;
 }
 
-const EXT = "(?:[cm]?[jt]sx?|py|pyi|ipynb|rs|go|rb|php|java|kts?|swift|c|cc|cpp|h|hpp|cs|vue|svelte|astro|json5?|jsonc|ya?ml|toml|md|mdx|css|scss|sass|less|html?|sh|zsh|bash|ps1|sql|prisma|graphql|gql|lua|exs?|dart|txt|env|lock|cfg|ini)";
-// ruta (absoluta, ~/, ./, ../ o relativa con carpetas) + :línea:col o (línea,col); PHP: (línea) y "on line N"
+const EXT = "(?:[cm]?[jt]sx?|py|pyi|ipynb|rs|go|rb|php|java|kts?|gradle|groovy|swift|c|cc|cpp|h|hpp|cs|fs|csproj|vue|svelte|astro|json5?|jsonc|ya?ml|toml|md|mdx|css|scss|sass|less|html?|sh|zsh|bash|ps1|sql|prisma|graphql|gql|lua|exs?|dart|txt|env|lock|cfg|ini)";
+// ruta (absoluta, ~/, ./, ../ o relativa con carpetas) + :línea:col o (línea,col); PHP: (línea) y "on line N"; Maven: :[línea,col]; .NET: ":line N"
 const PATH_RE = new RegExp(
-  `(?:file://)?((?:[A-Za-z]:[\\\\/]|~[\\\\/]|\\.{1,2}[\\\\/]|[\\\\/])?(?:[\\w@.+\\-]+[\\\\/])*[\\w@+\\-][\\w@.+\\-]*\\.${EXT})(?::(\\d+)(?::(\\d+))?|\\((\\d+)(?:,\\s?(\\d+))?\\)| on line (\\d+))?(?![\\w\\\\/])`,
+  `(?:file://)?((?:[A-Za-z]:[\\\\/]|~[\\\\/]|\\.{1,2}[\\\\/]|[\\\\/])?(?:[\\w@.+\\-]+[\\\\/])*[\\w@+\\-][\\w@.+\\-]*\\.${EXT})(?::(\\d+)(?::(\\d+))?|:?[(\\[](\\d+)(?:,\\s?(\\d+))?[)\\]]|(?: on |:)line (\\d+))?(?![\\w\\\\/])`,
   "g",
 );
 const PY_RE = /File "([^"]+)", line (\d+)/g;
@@ -195,9 +198,13 @@ const railsBin = (windows: boolean) => (windows ? "ruby bin/rails" : "bin/rails"
 
 /** Extensión del archivo de resultados de cada herramienta. */
 export function resultExt(kind: string | null): string {
+  if (kind === "dotnet") return "trx"; // una carpeta con un archivo por proyecto
   if (["pytest", "phpunit", "pest"].includes(kind ?? "")) return "xml";
   return ["go", "cargo", "rails", "minitest"].includes(kind ?? "") ? "txt" : "json";
 }
+
+/** Maven, Gradle y .NET dejan varios archivos de resultados en vez de uno. */
+const manyReports = (kind: string | null) => ["maven", "gradle", "dotnet"].includes(kind ?? "");
 
 const unique = <T,>(v: T[]) => [...new Set(v)];
 const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
@@ -209,7 +216,7 @@ const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
  * anterior, para repetir solo lo que falló.
  */
 export function testCommand(
-  p: Pick<ProjectInfo, "test_kind" | "node_pm" | "python_pm" | "root">,
+  p: Pick<ProjectInfo, "test_kind" | "node_pm" | "python_pm" | "root"> & Partial<Pick<ProjectInfo, "build">>,
   out: string,
   failed: Pick<TestResults, "failedFiles" | "failures"> | null = null,
   windows = isWin,
@@ -256,9 +263,52 @@ export function testCommand(
       return `${railsBin(windows)} test${only}${tee}`;
     case "minitest":
       return `bundle exec rake test${rel.length ? " " + q(`TEST=${rel.length > 1 ? `{${rel.join(",")}}` : rel[0]}`) : ""}${tee}`;
+    case "maven": {
+      const only = mavenFilter(failed?.failures ?? []);
+      // Las comillas hacen falta en PowerShell, que parte "-Da.b=c" en el punto.
+      return `${p.build ?? "mvn"} test --fail-at-end${only ? ` '-Dtest=${only}' '-Dsurefire.failIfNoSpecifiedTests=false'` : ""}`;
+    }
+    case "gradle": {
+      const mods = gradleFilter(failed?.failures ?? [], p.root);
+      // cleanTest: sin él Gradle se salta las pruebas que no cambiaron.
+      const tasks = mods ? [...mods].map(([m, ids]) => `${m}cleanTest ${m}test ${ids.map((id) => `--tests ${q(id)}`).join(" ")}`).join(" ") : "cleanTest test";
+      return `${p.build ?? "gradle"} ${tasks} --continue`;
+    }
+    case "dotnet": {
+      const ids = unique((failed?.failures ?? []).map((f) => f.id ?? ""));
+      const only = ids.length && ids.every(Boolean) ? ` --filter ${q(ids.map((id) => `FullyQualifiedName~${id.replace("#", ".")}`).join("|"))}` : "";
+      return `dotnet test --logger trx --results-directory ${q(out)}${only}`;
+    }
     default:
       return null;
   }
+}
+
+/** Nombre que se puede escribir como método en un filtro (los de Kotlin pueden traer espacios). */
+const isIdent = (s: string) => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(s);
+
+/** "com.A#x+y,com.B" para -Dtest. "" = correr todas. */
+function mavenFilter(failures: TestFailure[]): string {
+  const byClass = new Map<string, Set<string>>();
+  for (const f of failures) {
+    if (!f.id) return "";
+    const [cls, method] = f.id.split("#");
+    const set = byClass.get(cls) ?? new Set();
+    byClass.set(cls, set.add(method && isIdent(method) ? method : ""));
+  }
+  return [...byClass].map(([c, m]) => (m.has("") ? c : `${c}#${[...m].join("+")}`)).join(",");
+}
+
+/** Pruebas que fallaron por módulo (":app:"), con la forma de --tests. null = correr todas. */
+function gradleFilter(failures: TestFailure[], root: string): Map<string, string[]> | null {
+  const out = new Map<string, string[]>();
+  for (const f of failures) {
+    const m = /^(?:(.*?)\/)?src\//.exec(relPath(f.file, root));
+    if (!f.id || !m) return null;
+    const mod = m[1] ? `:${m[1].split("/").join(":")}:` : ":";
+    out.set(mod, unique([...(out.get(mod) ?? []), f.id.replace("#", ".")]));
+  }
+  return out.size ? out : null;
 }
 
 /** Lee el resultado de las pruebas según la herramienta. null = no se entiende. */
@@ -277,13 +327,18 @@ export function parseTestResults(text: string, p: Pick<ProjectInfo, "test_kind" 
     case "rails":
     case "minitest":
       return parseMinitest(text, p.root);
+    case "maven":
+    case "gradle":
+      return parseJvmReports(text);
+    case "dotnet":
+      return parseTrxReports(text);
     default:
       return parseJestJson(text);
   }
 }
 
 /** `file` vacío: no se sabe dónde está. */
-export interface TestFailure { name: string; file: string; line?: number; message: string }
+export interface TestFailure { name: string; file: string; line?: number; message: string; /** "paquete.Clase#método", para repetirla (Java, Kotlin y .NET). */ id?: string }
 export interface TestResults {
   passed: number;
   failed: number;
@@ -585,8 +640,103 @@ export function parseMinitest(text: string, root: string): TestResults | null {
   return { ...results(Math.max(0, runs - bad - skipped), skipped, seconds, failures), failed: Math.max(bad, failures.length) };
 }
 
+interface Reports { reports: string[]; sources: string[] }
+function readReports(text: string): Reports | null {
+  try {
+    const v = JSON.parse(text);
+    return Array.isArray(v?.reports) && v.reports.length ? { reports: v.reports, sources: (v.sources ?? []).map((s: string) => s.replace(/\\/g, "/")) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Atributos de una etiqueta: pueden traer ">" entre comillas. */
+const ATTRS = `((?:[^>"]|"[^"]*")*?)`;
+const CASE_RE = new RegExp(`<testcase\\b${ATTRS}(?:/>|>([\\s\\S]*?)</testcase>)`, "g");
+const BAD_RE = new RegExp(`<(failure|error)\\b${ATTRS}(?:/>|>([\\s\\S]*?)</\\1>)`);
+const cdata = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>|([^<]+)/g, (_, raw, esc) => raw ?? unxml(esc ?? ""));
+
+/** JUnit de Maven (Surefire) y Gradle: un archivo por clase, sin la ruta del código. */
+export function parseJvmReports(text: string): TestResults | null {
+  const data = readReports(text);
+  if (!data) return null;
+  let passed = 0;
+  let skipped = 0;
+  let seconds = 0;
+  const failures: TestFailure[] = [];
+  for (const xml of data.reports) {
+    for (const m of xml.replace(/<system-(out|err)>[\s\S]*?<\/system-\1>/g, "").matchAll(CASE_RE)) {
+      const a = attrs(m[1]);
+      seconds += Number((a.time ?? "").replace(/,/g, "")) || 0;
+      const bad = BAD_RE.exec(m[2] ?? "");
+      if (!bad) {
+        if (/<skipped\b/.test(m[2] ?? "")) skipped++;
+        else passed++;
+        continue;
+      }
+      const cls = a.classname ?? "";
+      const b = attrs(bad[2]);
+      const stack = cdata(bad[3] ?? "");
+      // "at app//com.ana.AppTest.mal(AppTest.java:11)": la primera da la línea; la última, el método.
+      const frames = [...stack.matchAll(new RegExp(`^\\s*at (?:\\S*/)?${reEscape(cls)}[.$]([^(\\n]+)\\(([^:()\\n]+):(\\d+)\\)`, "gm"))];
+      const top = cls.split("$")[0].split(".");
+      const simple = top.pop()!;
+      const names = frames[0] ? [frames[0][2]] : ["java", "kt", "groovy"].map((e) => `${simple}.${e}`);
+      const dir = top.length ? `/${top.join("/")}/` : "/";
+      const file = names.flatMap((n) => [data.sources.find((s) => s.endsWith(dir + n)) ?? data.sources.find((s) => s.endsWith("/" + n)) ?? []].flat())[0] ?? "";
+      const shown = (a.name ?? "").replace(/\(\)$/, "");
+      const bare = shown.replace(/\(.*$/, "").replace(/\[.*$/, "").trim();
+      const method = frames[frames.length - 1]?.[1].split("$")[0] ?? bare;
+      const type = (b.type ?? "").split(".").pop()!;
+      let message = firstLine(b.message ?? "") || firstLine(stack);
+      if (b.type && message.startsWith(b.type)) message = message.slice(b.type.length).replace(/^:\s*/, "");
+      if (type && !/Assert|ComparisonFailure/.test(type)) message = message ? `${type}: ${message}` : type;
+      // Gradle solo pone "[2] 2" en las pruebas con parámetros.
+      const label = shown.startsWith("[") && method ? `${method} ${shown}` : shown;
+      failures.push({ name: `${cls.split(".").pop()!.replace(/\$/g, ".")}.${label}`, file, line: Number(frames[0]?.[3]) || undefined, message, id: method ? `${cls}#${method}` : cls });
+    }
+  }
+  return results(passed, skipped, seconds, failures);
+}
+
+/** Resultados de `dotnet test --logger trx`: un archivo por proyecto de pruebas. */
+export function parseTrxReports(text: string): TestResults | null {
+  const data = readReports(text);
+  if (!data) return null;
+  let passed = 0;
+  let skipped = 0;
+  let seconds = 0;
+  const failures: TestFailure[] = [];
+  for (const xml of data.reports) {
+    const defs = new Map<string, { cls: string; name: string }>();
+    for (const m of xml.matchAll(/<UnitTest\b[^>]*?\bid="([^"]+)"[\s\S]*?<TestMethod\b([^>]*)>/g)) {
+      const a = attrs(m[2]);
+      defs.set(m[1], { cls: a.className ?? "", name: a.name ?? "" });
+    }
+    for (const m of xml.matchAll(new RegExp(`<UnitTestResult\\b${ATTRS}(?:/>|>([\\s\\S]*?)</UnitTestResult>)`, "g"))) {
+      const a = attrs(m[1]);
+      const [h, min, s] = (a.duration ?? "").split(":").map(Number);
+      seconds += h * 3600 + min * 60 + s || 0;
+      if (a.outcome === "Passed") passed++;
+      else if (["NotExecuted", "Inconclusive", "Pending"].includes(a.outcome)) skipped++;
+      else {
+        const def = defs.get(a.testId);
+        const stack = unxml(/<StackTrace>([\s\S]*?)<\/StackTrace>/.exec(m[2] ?? "")?.[1] ?? "");
+        const msg = unxml(/<Message>([\s\S]*?)<\/Message>/.exec(m[2] ?? "")?.[1] ?? "");
+        const at = / in (.+?):line (\d+)/.exec(stack);
+        const lines = msg.split("\n").map((l) => l.trim());
+        const both = ["Expected:", "Actual:"].map((k) => lines.find((l) => l.startsWith(k))?.replace(/\s+/g, " "));
+        const ns = def?.cls.includes(".") ? def.cls.replace(/\.[^.]*$/, ".") : "";
+        const name = (a.testName ?? "").startsWith(ns) ? a.testName.slice(ns.length) : a.testName;
+        failures.push({ name, file: at?.[1] ?? "", line: Number(at?.[2]) || undefined, message: firstLine(msg) + (both[0] && both[1] && !firstLine(msg).startsWith("Expected") ? ` (${both.join(", ")})` : ""), id: def ? `${def.cls}#${def.name.replace(/\(.*$/, "")}` : undefined });
+      }
+    }
+  }
+  return results(passed, skipped, seconds, failures);
+}
+
 /** Comando para correr un archivo, desde la carpeta del proyecto. null = no se sabe correr. */
-export function runFileCommand(path: string, p: (Pick<ProjectInfo, "root" | "node_pm" | "python_pm"> & Partial<Pick<ProjectInfo, "langs" | "test_kind" | "scripts">>) | null, windows = isWin): string | null {
+export function runFileCommand(path: string, p: (Pick<ProjectInfo, "root" | "node_pm" | "python_pm"> & Partial<Pick<ProjectInfo, "langs" | "test_kind" | "scripts" | "build">>) | null, windows = isWin): string | null {
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
   const q = (s: string) => quoteArg(s, windows);
   const raw = p ? relPath(path, p.root) : path;
@@ -620,7 +770,38 @@ export function runFileCommand(path: string, p: (Pick<ProjectInfo, "root" | "nod
     const tests = p?.test_kind === "phpunit" || p?.test_kind === "pest";
     return tests && /Test\.php$/.test(raw) ? `php vendor/bin/${p!.test_kind} ${rel}` : `php ${rel}`;
   }
+  if (ext === "java" || ext === "kt") return runJvmFile(raw, ext, p, q);
+  if (ext === "cs") return runCsFile(raw, p, q);
   return null;
+}
+
+type RunProject = Partial<Pick<ProjectInfo, "langs" | "test_kind" | "scripts" | "build">> | null;
+
+/** Java y Kotlin: las pruebas, por su clase; lo demás, con el programa del proyecto. */
+function runJvmFile(raw: string, ext: string, p: RunProject, q: (s: string) => string): string | null {
+  if (!p?.build) return ext === "java" ? `java ${q(raw)}` : null;
+  const m = /^(?:(.*?)\/)?src\/([^/]+)\/[^/]+\/(.+)\.\w+$/.exec(raw);
+  const cls = m?.[3].replace(/\//g, ".") ?? "";
+  const mod = m?.[1] ?? "";
+  const gradle = p.build.includes("gradle");
+  if (m && /test/i.test(m[2])) {
+    if (gradle) return `${p.build} ${mod ? `:${mod.replace(/\//g, ":")}` : ""}:test --tests ${q(cls)}`;
+    return `${p.build} test${mod ? ` -pl ${q(mod)} -am` : ""} '-Dtest=${cls}' '-Dsurefire.failIfNoSpecifiedTests=false'`;
+  }
+  const run = p.scripts?.find((s) => ["run", "bootRun", "dev", "installDebug"].includes(s.name) && ["gradle", "maven"].includes(s.source));
+  if (run) return run.command;
+  // Maven puede correr una clase sin configurar nada; solo si parece la principal.
+  return !gradle && ext === "java" && /(^|\.)\w*(App|Application|Main)$/.test(cls) ? `${p.build} -q compile exec:java${mod ? ` -pl ${q(mod)}` : ""} '-Dexec.mainClass=${cls}'` : null;
+}
+
+/** C#: las pruebas, por su clase; lo demás, con el proyecto que contiene al archivo. */
+function runCsFile(raw: string, p: RunProject, q: (s: string) => string): string | null {
+  if (!p?.langs?.includes("csharp")) return `dotnet run ${q(raw)}`; // un archivo suelto, desde .NET 10
+  const cls = raw.split("/").pop()!.replace(/\.cs$/, "");
+  if (p.test_kind === "dotnet" && /Tests?$/.test(cls)) return `dotnet test --filter ${q(`FullyQualifiedName~${cls}`)}`;
+  const runs = (p.scripts ?? []).filter((s) => s.command.startsWith("dotnet run"));
+  const own = runs.find((s) => raw.startsWith(`${/--project (.+)$/.exec(s.command)?.[1]}/`));
+  return (own ?? (runs.length === 1 ? runs[0] : undefined))?.command ?? null;
 }
 
 export interface DepCommand { kind: "outdated" | "audit"; lang: string; command: string }
@@ -631,10 +812,12 @@ const LANG_DEPS: Record<string, [string, string]> = {
   rust: ["cargo update --dry-run --verbose", "cargo audit"],
   php: ["composer outdated --direct", "composer audit"],
   ruby: ["bundle outdated", "bundle exec bundle-audit check --update"],
+  csharp: ["dotnet list package --outdated", "dotnet list package --vulnerable --include-transitive"],
+  fsharp: ["dotnet list package --outdated", "dotnet list package --vulnerable --include-transitive"],
 };
 
 /** Revisar dependencias desactualizadas y vulnerables con el gestor del proyecto. */
-export function depCommands(p: Pick<ProjectInfo, "node_pm" | "python_pm" | "venv" | "test_kind"> & { hasPython?: boolean; langs?: string[] }): DepCommand[] {
+export function depCommands(p: Pick<ProjectInfo, "node_pm" | "python_pm" | "venv" | "test_kind"> & { hasPython?: boolean; langs?: string[]; build?: string | null }): DepCommand[] {
   const out: DepCommand[] = [];
   const pm = p.node_pm;
   if (pm && pm !== "deno") {
@@ -650,5 +833,7 @@ export function depCommands(p: Pick<ProjectInfo, "node_pm" | "python_pm" | "venv
     const c = LANG_DEPS[lang];
     if (c) out.push({ kind: "outdated", lang, command: c[0] }, { kind: "audit", lang, command: c[1] });
   }
+  // Gradle no trae cómo revisarlas; Maven, solo las desactualizadas.
+  if (p.build?.includes("mvn")) out.push({ kind: "outdated", lang: "java", command: `${p.build} versions:display-dependency-updates` });
   return out;
 }

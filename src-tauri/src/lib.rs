@@ -1,6 +1,7 @@
 mod agents;
 mod devtools;
 mod docker;
+mod jvm_dotnet;
 mod langs;
 mod local;
 mod proc;
@@ -121,6 +122,7 @@ pub fn run() {
             devtools::temp_result_path,
             devtools::format_text,
             devtools::read_test_result,
+            jvm_dotnet::read_test_reports,
             system::detect_shells,
             system::on_battery,
             system::diagnostics,

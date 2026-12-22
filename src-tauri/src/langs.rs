@@ -19,24 +19,26 @@ pub struct Found {
     pub go_module: Option<String>,
     /// Workspace de Cargo que contiene al paquete: ahí empiezan las rutas de sus errores.
     pub cargo_root: Option<String>,
+    /// Cómo se llama a Maven o Gradle en el proyecto (./gradlew, mvn…).
+    pub build: Option<String>,
 }
 
 impl Found {
-    fn lang(&mut self, l: &str) {
+    pub fn lang(&mut self, l: &str) {
         self.langs.push(l.into());
     }
-    fn script(&mut self, source: &str, name: &str, command: impl Into<String>, detail: impl Into<String>) {
+    pub fn script(&mut self, source: &str, name: &str, command: impl Into<String>, detail: impl Into<String>) {
         self.scripts.push(Script { source: source.into(), name: name.into(), command: command.into(), detail: detail.into() });
     }
-    fn runtime(&mut self, kind: &str, version: String, file: &str) {
+    pub fn runtime(&mut self, kind: &str, version: String, file: &str) {
         if !version.is_empty() && !self.runtimes.iter().any(|r| r.kind == kind) {
             self.runtimes.push(Runtime { kind: kind.into(), version, file: file.into() });
         }
     }
-    fn tests(&mut self, kind: &str) {
+    pub fn tests(&mut self, kind: &str) {
         self.test_kind.get_or_insert_with(|| kind.into());
     }
-    fn named(&mut self, name: Option<String>) {
+    pub fn named(&mut self, name: Option<String>) {
         if self.name.is_none() {
             self.name = name.filter(|n| !n.is_empty());
         }
@@ -49,18 +51,19 @@ pub fn scan(root: &Path) -> Found {
     rust(root, &mut f);
     php(root, &mut f);
     ruby(root, &mut f);
+    crate::jvm_dotnet::scan(root, &mut f);
     f
 }
 
 /// Archivos y carpetas de `dir`, en orden (con un tope).
-fn entries(dir: &Path) -> Vec<PathBuf> {
+pub fn entries(dir: &Path) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
     let mut v: Vec<PathBuf> = rd.flatten().take(400).map(|e| e.path()).collect();
     v.sort();
     v
 }
 
-fn base(p: &Path) -> String {
+pub fn base(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
@@ -70,7 +73,7 @@ fn first_line(text: &str) -> String {
 }
 
 /// Nombre que se puede escribir en la terminal sin comillas.
-fn plain(name: &str) -> bool {
+pub fn plain(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.:".contains(c))
 }
 
@@ -390,15 +393,15 @@ pub fn pick_formatter(file: &Path, ext: &str, root: &Path, path_dirs: &[PathBuf]
             // Sale con 1 si quedan avisos que no son de formato.
             Some(Formatter { ok: vec![0, 1], ..Formatter::stdin(prog, args) })
         }
-        _ => None,
+        _ => crate::jvm_dotnet::pick_formatter(file, ext, root, path_dirs),
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    fn tmp(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    pub fn tmp(name: &str, files: &[(&str, &str)]) -> PathBuf {
         let d = std::env::temp_dir().join(format!("morph-lang-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         for (f, text) in files {
@@ -409,7 +412,7 @@ mod tests {
         d
     }
 
-    fn commands(f: &Found) -> Vec<&str> {
+    pub fn commands(f: &Found) -> Vec<&str> {
         f.scripts.iter().map(|s| s.command.as_str()).collect()
     }
 

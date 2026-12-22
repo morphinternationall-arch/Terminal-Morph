@@ -125,3 +125,72 @@ describe("correr archivos y dependencias de otros lenguajes", () => {
     expect(refs("app/a.rb:7:in 'x': boom (RuntimeError)")).toEqual([["app/a.rb", 7]]);
   });
 });
+
+describe("Java, Kotlin y C#", () => {
+  const app = "/srv/mvn/uno/src/test/java/com/ana/AppTest.java";
+
+  it("Maven: junta los reportes y ubica el archivo de cada clase", () => {
+    const p = proyecto("maven", "mvn", { build: "./mvnw" });
+    const r = parseTestResults(salida("maven.json"), p)!;
+    expect(resumen(r)).toEqual([2, 4, 1]);
+    expect(fallas(r)).toEqual(expect.arrayContaining([
+      ["AppTest.revienta", app, 13, "IllegalStateException: boom"],
+      ["AppTest.mal", app, 11, "expected: <3> but was: <2>"],
+      ["AppTest.datos(int)[2]", app, 15, "expected: <1> but was: <2>"],
+      ["AppTest.Dentro.otra", app, 16, "adentro"],
+    ]));
+    const dos = { ...r, failures: r.failures.filter((f) => /mal|datos/.test(f.name)) };
+    expect(testCommand(p, "/tmp/r.json", dos, false)).toBe("./mvnw test --fail-at-end '-Dtest=com.ana.AppTest#mal+datos' '-Dsurefire.failIfNoSpecifiedTests=false'");
+    expect(testCommand(p, "/tmp/r.json", null, false)).toBe("./mvnw test --fail-at-end");
+    expect(parseTestResults("{}", p)).toBeNull();
+  });
+
+  it("Gradle: repite por módulo, también nombres con espacios y pruebas con parámetros", () => {
+    const p = proyecto("gradle", "gr", { build: "./gradlew" });
+    const r = parseTestResults(salida("gradle.json"), p)!;
+    expect(resumen(r)).toEqual([3, 5, 1]);
+    expect(r.failures.map((f) => f.name)).toContain("AppTest.datos [2] 2");
+    const k = r.failures.filter((f) => f.name.startsWith("KTest"));
+    expect(k).toEqual([{ name: "KTest.suma con espacios", file: "/srv/gr/app/src/test/kotlin/com/ana/KTest.kt", line: 8, message: "expected: <3> but was: <2>", id: "com.ana.KTest#suma con espacios" }]);
+    expect(testCommand(p, "/tmp/r.json", { ...r, failures: k }, false)).toBe("./gradlew :app:cleanTest :app:test --tests 'com.ana.KTest.suma con espacios' --continue");
+    // Sin saber el módulo de alguna, se corren todas.
+    expect(testCommand(p, "/tmp/r.json", { ...r, failures: [{ ...k[0], file: "" }] }, false)).toBe("./gradlew cleanTest test --continue");
+  });
+
+  it(".NET: lee los .trx", () => {
+    const p = proyecto("dotnet", "net");
+    const r = parseTestResults(salida("dotnet.json"), p)!;
+    expect(resumen(r)).toEqual([2, 2, 1]);
+    const f = "/srv/net/tests/Api.Tests/UnitTest1.cs";
+    expect(fallas(r)).toEqual(expect.arrayContaining([
+      ["SumaTests.Mal", f, 9, "Assert.Equal() Failure: Values differ (Expected: 3, Actual: 2)"],
+      ["SumaTests.Datos(n: 2)", f, 12, "Assert.Equal() Failure: Values differ (Expected: 1, Actual: 2)"],
+    ]));
+    const mal = { ...r, failures: r.failures.filter((x) => x.name.endsWith("Mal")) };
+    expect(testCommand(p, "/tmp/r.trx", mal, false)).toBe("dotnet test --logger trx --results-directory /tmp/r.trx --filter 'FullyQualifiedName~Api.Tests.SumaTests.Mal'");
+  });
+
+  it("corre archivos con el programa del proyecto", () => {
+    const base = { root: "/p", node_pm: null, python_pm: null };
+    const gradle = { ...base, build: "./gradlew", scripts: [{ source: "gradle", name: "run", command: "./gradlew run", detail: "" }] };
+    expect(runFileCommand("/p/app/src/main/kotlin/com/ana/App.kt", gradle, false)).toBe("./gradlew run");
+    expect(runFileCommand("/p/app/src/test/kotlin/com/ana/KTest.kt", gradle, false)).toBe("./gradlew :app:test --tests com.ana.KTest");
+    const maven = { ...base, build: "mvn", scripts: [] };
+    expect(runFileCommand("/p/uno/src/main/java/com/ana/App.java", maven, false)).toBe("mvn -q compile exec:java -pl uno '-Dexec.mainClass=com.ana.App'");
+    expect(runFileCommand("/p/uno/src/main/java/com/ana/Precio.java", maven, false)).toBeNull();
+    expect(runFileCommand("/x/Hola.java", null, false)).toBe("java /x/Hola.java");
+    const run = (d: string) => ({ source: "dotnet", name: "run " + d, command: `dotnet run --project src/${d}`, detail: "" });
+    const net = { ...base, langs: ["csharp"], test_kind: "dotnet", scripts: [run("Api"), run("Cli")] };
+    expect(runFileCommand("/p/src/Cli/Program.cs", net, false)).toBe("dotnet run --project src/Cli");
+    expect(runFileCommand("/p/src/Lib/X.cs", net, false)).toBeNull();
+    expect(runFileCommand("/p/tests/SumaTests.cs", net, false)).toBe("dotnet test --filter 'FullyQualifiedName~SumaTests'");
+  });
+
+  it("reconoce las rutas de sus errores", () => {
+    const refs = (s: string) => findFileRefs(s).map((r) => [r.path, r.line, r.col]);
+    expect(refs("[ERROR] /srv/a/App.java:[12,5] ';' expected")).toEqual([["/srv/a/App.java", 12, 5]]);
+    expect(refs("/srv/a/Program.cs(3,9): error CS1002: ; expected")).toEqual([["/srv/a/Program.cs", 3, 9]]);
+    expect(refs("   at T.Mal() in /srv/a/T.cs:line 9")).toEqual([["/srv/a/T.cs", 9, undefined]]);
+    expect(refs("e: file:///srv/a/App.kt:3:5 Unresolved reference")).toEqual([["/srv/a/App.kt", 3, 5]]);
+  });
+});

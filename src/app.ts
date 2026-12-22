@@ -44,7 +44,7 @@ interface Tab {
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform) || navigator.userAgent.includes("Mac OS");
 
 /** Una corrida de pruebas en una pestaña: el proyecto y el archivo del resultado. */
-interface TestRun { root: string; project: ProjectInfo; out: string; marker: string }
+interface TestRun { root: string; project: ProjectInfo; out: string; marker: string; since: number }
 
 export class App {
   private tabs: Tab[] = [];
@@ -421,15 +421,17 @@ export class App {
     this.setTestState(p.root, { running: true, results: prev?.results ?? null, error: null, finishedAt: null });
     // Se reusa la pestaña de pruebas del proyecto si sigue abierta y libre.
     let pane = [...this.testRuns.entries()].find(([pn, r]) => r.root === p.root && this.allPanes().includes(pn) && !pn.running)?.[0];
-    const marker = baseName(out);
+    // Maven y Gradle guardan el resultado en el proyecto: se reconocen por el comando.
+    const marker = cmd.includes(baseName(out)) ? baseName(out) : cmd;
+    const since = Date.now();
     if (pane) {
-      this.testRuns.set(pane, { root: p.root, project: p, out, marker });
+      this.testRuns.set(pane, { root: p.root, project: p, out, marker, since });
       const i = this.tabs.findIndex((tb) => leaves(tb.root).includes(pane!));
       if (i >= 0) this.activate(i);
       pane.input(cmd + "\r");
     } else {
       pane = this.newTab(p.root, cmd + "\r");
-      this.testRuns.set(pane, { root: p.root, project: p, out, marker });
+      this.testRuns.set(pane, { root: p.root, project: p, out, marker, since });
       const tab = this.tabs.find((tb) => tb.focused === pane);
       if (tab) {
         tab.name = t("Pruebas · {name}", { name: p.name });
@@ -451,7 +453,7 @@ export class App {
     let results = null;
     let error: string | null = null;
     try {
-      const text = await dev.readResult(run.out);
+      const text = await dev.readResult(run.out, run.project, run.since);
       results = parseTestResults(text, run.project);
       if (!results) error = t("No se pudo leer el resultado de las pruebas.");
     } catch {
@@ -1328,6 +1330,7 @@ export class App {
     const langs = this.sidebar.currentProject()?.langs ?? [];
     if (langs.includes("php")) act("repl-php", t("Consola de PHP"), () => void this.newTab(this.tab?.focused.cwd ?? undefined, "php -a\r"), undefined, "php repl console");
     if (langs.includes("ruby")) act("repl-ruby", t("Consola de Ruby"), () => void this.newTab(this.tab?.focused.cwd ?? undefined, "irb\r"), undefined, "ruby irb repl console");
+    if (langs.includes("java")) act("repl-java", t("Consola de Java"), () => void this.newTab(this.tab?.focused.cwd ?? undefined, "jshell\r"), undefined, "java jshell repl console");
     const proj = this.sidebar.currentProject();
     if (proj?.test_kind) act("tests", t("Correr las pruebas ({tool})", { tool: proj.test_kind }), () => void this.runTests(proj, false), undefined, "test tests pruebas vitest jest pytest go cargo phpunit pest rspec minitest");
     act("ws-save", t("Guardar espacio de trabajo…"), () => this.workspaceForm(), undefined, "workspace");
