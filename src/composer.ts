@@ -65,6 +65,8 @@ export function controlSequence(key: string): string | null {
 export interface ComposerHost {
   /** Escribe en el shell. */
   write(data: string): void;
+  /** Teclas que borran la línea del shell de este panel. */
+  clearLine(): string;
   /** ¿Hay un comando corriendo? */
   running(): boolean;
   /** Pasa a escribir directo en la terminal (Tab, Ctrl+R). */
@@ -218,7 +220,7 @@ export class Composer {
       return;
     }
     if (!text.trim()) return;
-    // Ctrl+U borra lo que hubiera en la línea del shell antes de escribir el comando.
-    this.host.write("\x15" + text.replace(/\n/g, "\r") + "\r");
+    // Primero se borra lo que hubiera en la línea del shell.
+    this.host.write(this.host.clearLine() + text.replace(/\n/g, "\r") + "\r");
   }
 }

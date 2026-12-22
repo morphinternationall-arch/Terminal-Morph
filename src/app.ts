@@ -1303,7 +1303,7 @@ export class App {
     this.logs.hide();
     const p = this.tab?.focused;
     if (!p) return;
-    p.input("\x15" + cmd + (run ? "\r" : ""));
+    p.input(p.clearLine() + cmd + (run ? "\r" : ""));
     p.focus();
   }
 

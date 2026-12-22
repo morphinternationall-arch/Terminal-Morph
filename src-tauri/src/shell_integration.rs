@@ -127,6 +127,15 @@ fn pwsh_setup(style: &InputStyle) -> String {
          if ($l -and $l.Trim()) { $global:__morphRan = $true; $t = $l -replace '[\\x00-\\x1f\\x7f]',' '; \
          [Console]::Write([char]27 + ']1717;cmd;' + $t + [char]7 + [char]27 + ']133;C' + [char]7) }; $l } }; ",
     );
+    // La app borra la línea con Ctrl+Inicio antes de escribir un comando (ver
+    // clearLineKeys en tools.ts). Solo el modo Windows de PSReadLine lo trae
+    // asignado: aquí se asigna también para quien usa el modo Emacs o Vi. La
+    // función se llama BackwardDeleteLine en PSReadLine 2.0 (PowerShell 5.1).
+    s.push_str(
+        "if ($env:OS -eq 'Windows_NT' -and (Get-Module PSReadLine)) { \
+         try { Set-PSReadLineKeyHandler -Chord Ctrl+Home -Function BackwardDeleteInput -ErrorAction Stop } \
+         catch { try { Set-PSReadLineKeyHandler -Chord Ctrl+Home -Function BackwardDeleteLine -ErrorAction Stop } catch { } } }; ",
+    );
     let sgr = style.sgr();
     if !sgr.is_empty() {
         // "Default" es también el color con el que PSReadLine borra (escribe
@@ -360,8 +369,17 @@ mod windows_reales {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
+    /// Ctrl+Inicio: lo que manda la app para borrar la línea en cmd y PowerShell
+    /// (clearLineKeys en tools.ts).
+    const BORRAR: &str = "\x1b[1;5H";
+
     /// Abre el shell con la integración, escribe `echo hola` y devuelve todo lo que imprimió.
     fn correr(shell: &str) -> String {
+        escribir(shell, &["echo hola\r"])
+    }
+
+    /// Abre el shell con la integración, escribe cada texto y devuelve todo lo que imprimió.
+    fn escribir(shell: &str, textos: &[&str]) -> String {
         let dir = std::env::temp_dir().join(format!("morph-win-{}-{}", std::process::id(), Path::new(shell).file_stem().unwrap().to_string_lossy()));
         let pair = native_pty_system().openpty(PtySize { rows: 30, cols: 120, pixel_width: 0, pixel_height: 0 }).unwrap();
         let cmd = build_command(shell, &InputStyle::default(), Some(dir.clone()), None);
@@ -397,8 +415,10 @@ mod windows_reales {
             }
         };
         esperar("]133;A", 20);
-        writer.lock().unwrap().write_all(b"echo hola\r").unwrap();
-        std::thread::sleep(Duration::from_secs(3));
+        for t in textos {
+            writer.lock().unwrap().write_all(t.as_bytes()).unwrap();
+            std::thread::sleep(Duration::from_millis(if t.ends_with('\r') { 3000 } else { 500 }));
+        }
         let _ = writer.lock().unwrap().write_all(b"exit\r");
         std::thread::sleep(Duration::from_secs(1));
         let _ = child.kill();
@@ -429,14 +449,50 @@ mod windows_reales {
         assert!(marcas(&s) >= 2, "faltan prompts");
     }
 
-    #[test]
-    fn windows_pwsh7() {
+    fn pwsh7() -> Option<String> {
         let pwsh = Path::new(&std::env::var("ProgramFiles").unwrap_or_default()).join("PowerShell\\7\\pwsh.exe");
         if !pwsh.is_file() {
             println!("PowerShell 7 no está instalado: se omite");
-            return;
+            return None;
         }
-        let s = correr(&pwsh.to_string_lossy());
+        Some(pwsh.to_string_lossy().into_owned())
+    }
+
+    /// Borrar la línea antes del comando: ni el prefijo ni lo que había a
+    /// medias deben llegar al shell. El resultado no aparece en lo que se
+    /// escribe, así que solo sale si el comando corrió de verdad.
+    #[test]
+    fn windows_borra_la_linea_cmd() {
+        let s = escribir("cmd.exe", &[&format!("{BORRAR}set /a 700000+77\r"), "basura a medias", &format!("{BORRAR}set /a 800000+88\r")]);
+        assert!(s.contains("700077"), "no corrió con la línea vacía");
+        assert!(s.contains("800088"), "no borró el texto a medias");
+    }
+
+    #[test]
+    fn windows_borra_la_linea_powershell() {
+        for shell in [Some("powershell.exe".to_string()), pwsh7()].into_iter().flatten() {
+            for modo in ["Windows", "Emacs", "Vi"] {
+                // Como si el perfil del usuario eligiera el modo de edición: se
+                // cambia y se vuelve a cargar la integración.
+                let setup = pwsh_setup(&InputStyle::default());
+                let archivo = std::env::temp_dir().join(format!("morph-modo-{}-{modo}.ps1", std::process::id()));
+                std::fs::write(&archivo, format!("Set-PSReadLineOption -EditMode {modo}; {setup}")).unwrap();
+                let cargar = format!("Invoke-Expression (Get-Content -Raw '{}')\r", archivo.display());
+                let s = escribir(
+                    &shell,
+                    &[&cargar, &format!("{BORRAR}& \"$env:ComSpec\" /c 'set /a 700000+77'\r"), "basura a medias", &format!("{BORRAR}\"r=$(800000+88)\"\r")],
+                );
+                std::fs::remove_file(&archivo).ok();
+                assert!(s.contains("700077"), "{shell} {modo}: no corrió con la línea vacía");
+                assert!(s.contains("r=800088"), "{shell} {modo}: no borró el texto a medias");
+            }
+        }
+    }
+
+    #[test]
+    fn windows_pwsh7() {
+        let Some(pwsh) = pwsh7() else { return };
+        let s = correr(&pwsh);
         assert!(s.contains("]1717;cmd;echo hola"));
         assert!(s.contains("]133;D;0"));
     }
