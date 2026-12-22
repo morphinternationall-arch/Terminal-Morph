@@ -50,11 +50,11 @@ describe("pruebas", () => {
   const p = { root: "/home/ana/tienda", node_pm: "pnpm", python_pm: null, test_kind: "vitest" };
 
   it("arma el comando con el resultado en un archivo", () => {
-    expect(testCommand(p, "/tmp/terminal-morph/r.json", [], false)).toBe("pnpm exec vitest run --reporter=default --reporter=json --outputFile.json /tmp/terminal-morph/r.json");
-    expect(testCommand(p, "/tmp/r.json", ["/home/ana/tienda/src/a.test.ts"], false)).toBe("pnpm exec vitest run src/a.test.ts --reporter=default --reporter=json --outputFile.json /tmp/r.json");
-    expect(testCommand({ ...p, node_pm: "npm", test_kind: "jest" }, "/tmp/mi carpeta/r.json", [], false)).toBe("npx jest --json --outputFile '/tmp/mi carpeta/r.json'");
-    expect(testCommand({ ...p, python_pm: "uv", test_kind: "pytest" }, "C:\\Users\\Ana Pérez\\r.xml", ["x"], true)).toBe("uv run pytest --lf -o junit_family=xunit1 --junitxml 'C:\\Users\\Ana Pérez\\r.xml'");
-    expect(testCommand({ ...p, test_kind: null }, "/tmp/r", [], false)).toBeNull();
+    expect(testCommand(p, "/tmp/terminal-morph/r.json", null, false)).toBe("pnpm exec vitest run --reporter=default --reporter=json --outputFile.json /tmp/terminal-morph/r.json");
+    expect(testCommand(p, "/tmp/r.json", { failedFiles: ["/home/ana/tienda/src/a.test.ts"], failures: [] }, false)).toBe("pnpm exec vitest run src/a.test.ts --reporter=default --reporter=json --outputFile.json /tmp/r.json");
+    expect(testCommand({ ...p, node_pm: "npm", test_kind: "jest" }, "/tmp/mi carpeta/r.json", null, false)).toBe("npx jest --json --outputFile '/tmp/mi carpeta/r.json'");
+    expect(testCommand({ ...p, python_pm: "uv", test_kind: "pytest" }, "C:\\Users\\Ana Pérez\\r.xml", { failedFiles: ["x"], failures: [] }, true)).toBe("uv run pytest --lf -o junit_family=xunit1 --junitxml 'C:\\Users\\Ana Pérez\\r.xml'");
+    expect(testCommand({ ...p, test_kind: null }, "/tmp/r", null, false)).toBeNull();
   });
 
   it("lee el JSON de Vitest/Jest", () => {

@@ -4,7 +4,7 @@ import { layoutGraph, type GraphRow } from "./graph";
 import type { ArchivedTab } from "./archive";
 import { baseName, envLoadCommand, localUrl, maskValue, shellQuote, userQuote, tools, type Commit, type Container, type DockerInfo, type Entry, type EnvInfo, type GitStatus, type Listener } from "./tools";
 import { isInside } from "./session-state";
-import { depCommands, dev, shortVersion, type EnvReport, type ProjectInfo, type TestResults } from "./devtools";
+import { depCommands, dev, LANG_NAMES, shortVersion, type EnvReport, type ProjectInfo, type TestResults } from "./devtools";
 
 export interface SidebarHost {
   /** Abre una pestaña nueva, opcionalmente en una carpeta y con un comando. */
@@ -739,17 +739,19 @@ export class Sidebar {
       b.addEventListener("click", () => this.host.runTests(p, only));
       return b;
     };
-    if (r?.failed && r.failedFiles.length) head.append(btn(t("Repetir fallidas"), t("Correr solo los archivos de pruebas que fallaron"), true));
+    if (r?.failed && r.failures.length) head.append(btn(t("Repetir fallidas"), t("Correr solo las pruebas que fallaron"), true));
     head.append(btn(r ? t("Correr todas") : t("Correr"), t("Correr las pruebas en una pestaña; aquí se ve el resultado"), false));
     out.push(head);
     if (st?.error) out.push(h("p", { class: "sb-warn" }, st.error));
     for (const f of (r?.failures ?? []).slice(0, 30)) {
-      const where = f.file.replace(/\\/g, "/").split("/").pop() + (f.line ? `:${f.line}` : "");
-      const row = h("button", { class: "sb-row sb-fail", title: `${f.name}\n${f.message}\n${f.file}${f.line ? ":" + f.line : ""}` },
+      const where = !f.file ? "" : f.file.replace(/\\/g, "/").split("/").pop() + (f.line ? `:${f.line}` : "");
+      const row = h("button", { class: "sb-row sb-fail", title: `${f.name}\n${f.message}\n${f.file}${f.file && f.line ? ":" + f.line : ""}` },
         h("span", { class: "sb-fail-x", "aria-hidden": "true" }, "✗"),
         h("span", { class: "sb-fail-body" }, h("span", { class: "sb-name" }, f.name), h("span", { class: "sb-detail" }, f.message || where)),
         h("span", { class: "sb-count mono" }, where));
-      row.addEventListener("click", () => this.host.openFileAt(f.file, f.line));
+      // Sin archivo (p. ej. no compiló), los detalles están en la pestaña de pruebas.
+      if (f.file) row.addEventListener("click", () => this.host.openFileAt(f.file, f.line));
+      else row.setAttribute("disabled", "");
       out.push(row);
     }
     return out;
@@ -764,8 +766,9 @@ export class Sidebar {
     const live = this.shellEnv;
     if (p.node_pm) chips.append(h("span", { class: "sb-chip" }, p.node_pm));
     if (p.python_pm) chips.append(h("span", { class: "sb-chip" }, p.python_pm));
+    for (const l of p.langs) if (!p.runtimes.some((r) => r.kind === l)) chips.append(h("span", { class: "sb-chip" }, LANG_NAMES[l] ?? l));
     for (const r of p.runtimes) {
-      const label = r.kind === "node" ? "Node" : r.kind === "python" ? "Python" : r.kind;
+      const label = LANG_NAMES[r.kind] ?? r.kind;
       const now = r.kind === "node" ? live?.node : r.kind === "python" ? live?.python : undefined;
       // Solo se compara una versión exacta o mayor ("22", "3.12"), no rangos (">=20").
       const off = !!now && /^v?\d+(\.\d+)*$/.test(r.version) && !(now + ".").startsWith(r.version.replace(/^v/, "") + ".");
@@ -819,7 +822,7 @@ export class Sidebar {
       list.append(h("div", { class: "sb-sub" }, t("Dependencias")));
       const row = h("div", { class: "sb-chips" });
       for (const d of deps) {
-        const lang = deps.some((x) => x.lang !== d.lang) ? (d.lang === "js" ? " (JS)" : " (Python)") : "";
+        const lang = deps.some((x) => x.lang !== d.lang) ? ` (${LANG_NAMES[d.lang] ?? d.lang})` : "";
         const b = h("button", { class: "sb-chip action soft", title: `${d.command}\n${t("Clic: correrlo en una pestaña nueva")}` }, (d.kind === "outdated" ? t("Desactualizadas") : t("Vulnerabilidades")) + lang);
         b.addEventListener("click", () => this.host.openTab(p.root, d.command + "\r"));
         row.append(b);
