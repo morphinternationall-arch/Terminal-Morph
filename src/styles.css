@@ -228,6 +228,8 @@ body.sidebar-hidden .sb-grip { display: none; }
 .ed-btn { height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--fg); font-size: 12px; white-space: nowrap; }
 .ed-btn:hover:not(:disabled) { background: var(--sel); }
 .ed-btn:disabled { opacity: .45; }
+.ed-btn.problems { color: var(--bad, #ff7a85); border-color: color-mix(in srgb, var(--bad, #ff7a85) 45%, transparent); }
+.ed-btn[hidden] { display: none; }
 .ed-body { flex: 1; min-height: 0; }
 .ed-body .cm-editor { height: 100%; }
 .ed-body .cm-editor.cm-focused { outline: none; }

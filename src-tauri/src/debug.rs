@@ -301,6 +301,10 @@ mod tests {
         let port = s.env["MORPH_DBG"].split(':').next().unwrap().to_string();
         TcpStream::connect(format!("127.0.0.1:{port}")).unwrap().write_all(b"{\"key\":\"mala\"}\n").unwrap();
         let py = if cfg!(windows) { "python" } else { "python3" };
+        // En Windows "python" puede ser solo el acceso directo a la tienda.
+        if !crate::proc::quiet(py).arg("--version").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
         let Some(mut child) = launch(py, &[&s.env["MORPH_DBG_PY"], &file], &s.env) else { return };
         recv(&rx, "connected");
         let conn = state.conns.lock().unwrap()[&s.id].clone();

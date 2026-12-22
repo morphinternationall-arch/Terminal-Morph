@@ -7,6 +7,7 @@ import { t } from "./i18n";
 import type { EditorView } from "@codemirror/view";
 import { baseName, tools } from "./tools";
 import { dev } from "./devtools";
+import { languageOf, lsp } from "./lsp";
 
 type CM = typeof import("./editor-cm");
 
@@ -30,6 +31,8 @@ export interface EditorHost {
   /** ¿Se puede depurar el archivo? */
   canDebug?(path: string): boolean;
   debugFile?(path: string): void;
+  /** Sugerencias y errores mientras se escribe (Ajustes). */
+  suggestions?(): boolean;
 }
 
 export class Editor {
@@ -37,6 +40,9 @@ export class Editor {
   private bar = document.createElement("div");
   private host_ = document.createElement("div");
   private msg = document.createElement("span");
+  /** Activar las sugerencias del lenguaje, o cuántos errores hay. */
+  private hint = document.createElement("button");
+  private servers: InstanceType<CM["Servers"]> | null = null;
   private files: OpenFile[] = [];
   private current: OpenFile | null = null;
   private view: EditorView | null = null;
@@ -51,6 +57,8 @@ export class Editor {
     this.bar.className = "ed-bar";
     this.host_.className = "ed-body";
     this.msg.className = "ed-msg";
+    this.hint.className = "ed-btn";
+    this.hint.hidden = true;
     this.el.append(this.bar, this.host_);
     parent.append(this.el);
   }
@@ -65,7 +73,15 @@ export class Editor {
 
   /** Vuelve a dibujar la barra (por ejemplo, al cambiar de idioma). */
   refresh(): void {
-    if (this.files.length) this.renderBar();
+    if (this.files.length) {
+      this.renderBar();
+      this.attach();
+    }
+  }
+
+  /** El proyecto pudo cambiar por fuera (terminal, git…): se revisa de nuevo. */
+  recheck(): void {
+    if (this.isVisible()) this.servers?.refresh(this.view);
   }
 
   hasFocus(): boolean {
@@ -121,7 +137,9 @@ export class Editor {
   }
 
   show(): void {
+    const wasHidden = this.el.hidden;
     this.el.hidden = false;
+    if (wasHidden) this.recheck();
     this.renderBar();
     this.view?.focus();
   }
@@ -157,6 +175,7 @@ export class Editor {
     try {
       await tools.writeFile(f.path, text);
       f.saved = text;
+      this.servers?.refresh(this.view, f.path);
       this.flash(fmtError || note, !!fmtError);
     } catch (e) {
       this.flash(String(e), true);
@@ -191,6 +210,7 @@ export class Editor {
     }
     const i = this.files.indexOf(f);
     this.files.splice(i, 1);
+    this.servers?.closed(f.path);
     if (f === this.current) {
       this.current = null;
       const next = this.files[Math.min(i, this.files.length - 1)];
@@ -223,6 +243,100 @@ export class Editor {
     }
     this.cm!.markStopped(this.view, this.stop?.path === f.path ? this.stop.line : null);
     this.renderBar();
+    this.setHint(null);
+    this.attach();
+  }
+
+  // ---------- Sugerencias y errores ----------
+
+  /** Conecta el archivo visible con el servidor de su lenguaje (o lo desconecta si se apagó). */
+  private attach(): void {
+    void this.connect().catch(() => this.detach());
+  }
+
+  private async connect(): Promise<void> {
+    const f = this.current;
+    const view = this.view;
+    const cm = this.cm;
+    if (!f || !view || !cm) return;
+    const lang = languageOf(f.path);
+    if (!lang || this.host.suggestions?.() === false) {
+      if (lang) this.servers?.stopAll();
+      this.detach();
+      return;
+    }
+    const info = await lsp.info(lang.kind);
+    if (f !== this.current) return;
+    if (!info) return this.setHint(null);
+    if (!info.installed) {
+      this.setHint({
+        text: t("Activar sugerencias de {lang}", { lang: lang.name }),
+        title: t("Descarga una vez el motor de sugerencias y errores ({n} MB)", { n: info.size_mb }),
+        run: () => void this.installServer(lang.kind, lang.name),
+      });
+      return;
+    }
+    this.servers ??= new cm.Servers({
+      open: async (path) => {
+        await this.open(path);
+        return this.current?.path === path ? this.view : null;
+      },
+      onProblems: () => this.showProblems(),
+      onExit: () => this.attach(),
+    });
+    const ext = await this.servers.extension(f.path);
+    if (!ext || f !== this.current || view !== this.view || this.host.suggestions?.() === false) return;
+    view.dispatch({ effects: cm.lspSlot.reconfigure(ext) });
+    this.showProblems();
+  }
+
+  private detach(): void {
+    if (this.view && this.cm) this.view.dispatch(this.cm.clearServer(this.view.state));
+    this.setHint(null);
+  }
+
+  private installing = false;
+  private async installServer(kind: Parameters<typeof lsp.install>[0], name: string): Promise<void> {
+    if (this.installing) return;
+    this.installing = true;
+    this.setHint({ text: t("Descargando sugerencias de {lang}…", { lang: name }) });
+    try {
+      await lsp.install(kind);
+      this.flash(t("Sugerencias de {lang} activadas", { lang: name }));
+    } catch (e) {
+      this.flash(t("No se pudieron activar: {e}", { e: String(e) }), true);
+    }
+    this.installing = false;
+    this.attach();
+  }
+
+  private showProblems(): void {
+    if (!this.view || !this.cm) return;
+    const { errors, warnings } = this.cm.countProblems(this.view);
+    const parts = [
+      errors ? (errors === 1 ? t("1 error") : t("{n} errores", { n: errors })) : "",
+      warnings ? (warnings === 1 ? t("1 aviso") : t("{n} avisos", { n: warnings })) : "",
+    ].filter(Boolean);
+    if (!parts.length) return this.setHint(null);
+    this.setHint({
+      text: parts.join(" · "),
+      title: t("Ir al siguiente problema (F8)"),
+      error: errors > 0,
+      run: () => {
+        if (!this.view) return;
+        this.cm?.nextProblem(this.view);
+        this.view.focus();
+      },
+    });
+  }
+
+  private setHint(h: { text: string; title?: string; error?: boolean; run?: () => void } | null): void {
+    this.hint.hidden = !h;
+    this.hint.textContent = h?.text ?? "";
+    this.hint.title = h?.title ?? "";
+    this.hint.disabled = !h?.run;
+    this.hint.classList.toggle("problems", !!h?.error);
+    this.hint.onclick = h?.run ?? null;
   }
 
   private async loadCm(): Promise<CM> {
@@ -297,7 +411,7 @@ export class Editor {
     back.addEventListener("click", () => this.hide());
     const spacer = document.createElement("div");
     spacer.className = "spacer";
-    this.bar.replaceChildren(...tabs, spacer, this.msg, ...(run ? [run] : []), ...(debug ? [debug] : []), save, back);
+    this.bar.replaceChildren(...tabs, spacer, this.msg, this.hint, ...(run ? [run] : []), ...(debug ? [debug] : []), save, back);
     this.host.onChange();
   }
 }

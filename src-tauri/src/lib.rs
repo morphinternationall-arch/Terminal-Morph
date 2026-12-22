@@ -5,6 +5,7 @@ mod docker;
 mod jvm_dotnet;
 mod langs;
 mod local;
+mod lsp;
 mod native;
 mod proc;
 mod pty;
@@ -72,11 +73,13 @@ pub fn run() {
         .manage(tools::Metrics::default())
         .manage(local::LogState::default())
         .manage(debug::DebugState::default())
+        .manage(lsp::LspState::default())
         .manage(Handoff::default())
         .on_window_event(|window, event| {
             use tauri::Manager;
             if let tauri::WindowEvent::Destroyed = event {
                 pty::close_owned(&window.state::<pty::PtyState>(), window.label());
+                lsp::close_owned(&window.state::<lsp::LspState>(), window.label());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -130,6 +133,11 @@ pub fn run() {
             debug::debug_send,
             debug::debug_stop,
             debug::real_paths,
+            lsp::lsp_info,
+            lsp::lsp_install,
+            lsp::lsp_start,
+            lsp::lsp_send,
+            lsp::lsp_stop,
             system::detect_shells,
             system::on_battery,
             system::diagnostics,
@@ -146,6 +154,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 pty::close_all(&app.state::<pty::PtyState>());
                 local::logs_close_all(&app.state::<local::LogState>());
+                lsp::close_all(&app.state::<lsp::LspState>());
             }
         });
 }
