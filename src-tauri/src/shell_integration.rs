@@ -199,20 +199,6 @@ fn install(dir: &Path) -> std::io::Result<()> {
     write_if_changed(&dir.join("morph.bash"), BASH_RC)
 }
 
-/// Dónde quedó de verdad una carpeta. En la app de Microsoft Store, Windows
-/// desvía lo que la app escribe en AppData a una carpeta privada del paquete,
-/// y los shells, que corren fuera de él, no la verían en la ruta original.
-fn real_path(dir: PathBuf) -> PathBuf {
-    if !crate::system::is_store_app() {
-        return dir;
-    }
-    let Ok(real) = std::fs::canonicalize(dir.join("morph.bash")) else { return dir };
-    let s = real.to_string_lossy();
-    // Sin el prefijo \\?\ que agrega Windows: bash y WSL no lo entienden.
-    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
-    Path::new(s).parent().map(Path::to_path_buf).unwrap_or(dir)
-}
-
 /// Arma el comando del shell con la integración de Terminal Morph. Si algo
 /// falla al prepararla, se abre el shell normal.
 pub fn build_command(shell: &str, style: &InputStyle, data_dir: Option<PathBuf>, cwd: Option<&str>) -> CommandBuilder {
@@ -224,7 +210,7 @@ pub fn build_command(shell: &str, style: &InputStyle, data_dir: Option<PathBuf>,
     let kind = kind_of(shell);
     let dir = data_dir.map(|d| d.join("shell-integration"));
     let ready = dir.as_deref().map(|d| install(d).is_ok()).unwrap_or(false);
-    let dir = dir.map(|d| if ready { real_path(d) } else { d });
+    let dir = dir.map(|d| crate::system::real_path(&d));
 
     match (kind, ready) {
         (ShellKind::Zsh, true) => {
@@ -480,6 +466,18 @@ mod windows_reales {
         assert!(s.contains("]7;file://localhost/"), "falta la carpeta");
         assert!(s.contains("]133;D"), "falta el fin del comando");
         assert!(marcas(&s) >= 2, "faltan prompts");
+    }
+
+    /// Los resultados de las pruebas del proyecto pasan por la carpeta temporal:
+    /// la app crea la carpeta, el shell escribe y la app lee.
+    #[test]
+    fn windows_temporales() {
+        let dir = std::env::temp_dir().join(format!("morph-tmp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        escribir("cmd.exe", &[&format!("echo listo> \"{}\\r.txt\"\r", dir.display())]);
+        let r = std::fs::read_to_string(dir.join("r.txt"));
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(r.expect("la app no ve lo que escribió el shell").contains("listo"));
     }
 
     #[test]

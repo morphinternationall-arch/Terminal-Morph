@@ -182,6 +182,20 @@ pub fn is_store_app() -> bool {
     packaged()
 }
 
+/// Dónde quedó de verdad algo que la app guardó. En la versión de Microsoft
+/// Store, Windows desvía lo que la app escribe en AppData a una carpeta
+/// privada del paquete, y los programas que abre (shells, servidores de
+/// lenguaje) corren fuera de él y no lo verían en la ruta original.
+pub fn real_path(path: &Path) -> PathBuf {
+    if !packaged() {
+        return path.to_path_buf();
+    }
+    let Ok(real) = std::fs::canonicalize(path) else { return path.to_path_buf() };
+    // Sin el prefijo \\?\ que agrega Windows: bash y WSL no lo entienden.
+    let s = real.to_string_lossy();
+    PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
+}
+
 fn only_outside_store() -> Result<(), String> {
     if packaged() {
         return Err("esta versión se actualiza desde Microsoft Store".into());

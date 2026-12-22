@@ -14,24 +14,18 @@ Microsoft firma el paquete `.msix` al publicarlo, así que no hace falta comprar
    | Package/Identity/Publisher (`CN=…`) | `publisher` |
    | Package/Properties/PublisherDisplayName | `publisherDisplayName` |
 
-4. **Paquete**: el flujo *Microsoft Store* de GitHub Actions lo arma y lo prueba. Descarga el artefacto `Terminal-Morph-Microsoft-Store` y sube el `.msix` **sin** `_virtualizado` en el nombre.
+4. **Paquete**: el flujo *Microsoft Store* de GitHub Actions lo arma y lo prueba. Descarga el artefacto `Terminal-Morph-Microsoft-Store-windows-2025` y sube el `.msix`.
 5. **Ficha**: copia los textos de abajo, agrega las capturas y envía a revisión.
 
 La versión del paquete lleva 1 más en el primer número (app 0.4.4 = paquete 1.4.4.0), porque la tienda no acepta versiones que empiecen con 0.
 
-## Permisos restringidos (Opciones de envío)
+## Permiso restringido (Opciones de envío)
 
-Microsoft pide explicar cada uno. En inglés, que es como lo lee el equipo de certificación:
+Microsoft pide explicar por qué se usa. En inglés, que es como lo lee el equipo de certificación:
 
 **runFullTrust**
 
 > Terminal Morph is a desktop terminal emulator built with Tauri (Win32 + WebView2). It needs full trust to create pseudoconsoles (ConPTY) and start the shells the user already has installed, such as Command Prompt, PowerShell, Git Bash and WSL, with the user's own permissions. It never requests elevation.
-
-**unvirtualizedResources**
-
-> Terminal Morph is a terminal emulator: the shells and command-line tools the user runs inside it are the user's own programs, not part of our package. Those tools (npm, pip, git, winget, code editors) write settings and installed programs to AppData and HKCU and expect other applications to read them. With write virtualization enabled, anything installed or configured from our terminal would be invisible to the rest of the system and deleted when our app is uninstalled, causing data loss for the user. The app itself only writes to its own folder, com.morph.terminal, in AppData.
-
-Si Microsoft no aprueba el segundo, el plan B es subir el paquete `_virtualizado`, que no lo pide.
 
 ## Ficha en español
 

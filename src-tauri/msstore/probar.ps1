@@ -2,7 +2,6 @@
 # desechable, lo instala y corre los shells reales DENTRO del paquete.
 # Necesita administrador; pensado para las máquinas de GitHub (se borran al
 # terminar), no para tu computadora.
-param([switch]$Virtualizado)
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path $PSScriptRoot
 $id = Get-Content (Join-Path $PSScriptRoot 'identidad.json') -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -18,7 +17,7 @@ Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedP
 
 function Instalar($exe, $nombre) {
   $p = Join-Path $raiz "target\msix\$nombre.msix"
-  & (Join-Path $PSScriptRoot 'empaquetar.ps1') -Exe $exe -Salida $p -Virtualizado:$Virtualizado -WarningAction SilentlyContinue | Out-Null
+  & (Join-Path $PSScriptRoot 'empaquetar.ps1') -Exe $exe -Salida $p -WarningAction SilentlyContinue | Out-Null
   & "$sdk\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint $p | Out-Host
   if ($LASTEXITCODE) { throw 'signtool falló' }
   Get-AppxPackage $id.name | Remove-AppxPackage
@@ -37,6 +36,8 @@ try {
   $sondas | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force
   & $alias windows_reales --nocapture --test-threads=1 | Out-Host
   if ($LASTEXITCODE) { $fallas += 'shells dentro del paquete' }
+  & $alias servidores_reales --ignored --nocapture | Out-Host
+  if ($LASTEXITCODE) { $fallas += 'motores de sugerencias dentro del paquete' }
   $sonda = & $alias sonda_appdata --ignored --nocapture --test-threads=1
   $sonda | Out-Host
   if (-not ($sonda -match 'SONDA paquete=true')) { $fallas += 'la app no detecta que está empaquetada' }
@@ -46,11 +47,13 @@ try {
     if (-not $ok) { $fallas += "escritura desviada: $r" }
   }
 
-  # Control: la propia app sí debe quedar desviada solo en la versión virtualizada.
+  # Control: lo de la propia app sí se desvía (Windows aísla el paquete); lo de
+  # los shells no, porque corren fuera. Si esto cambia, npm -g o pip dejarían de
+  # verse desde el resto de Windows.
   $real = Test-Path "$env:APPDATA\MorphSondaApp\app.txt"
   $privada = Test-Path "$env:LOCALAPPDATA\Packages\$((Get-AppxPackage $id.name).PackageFamilyName)\LocalCache\Roaming\MorphSondaApp\app.txt"
-  Write-Host "RESULTADO control: virtualizado=$Virtualizado real=$real privada=$privada"
-  if ($real -eq [bool]$Virtualizado) { $fallas += 'el control no salió como se esperaba' }
+  Write-Host "RESULTADO control: real=$real privada=$privada"
+  if ($real -or -not $privada) { $fallas += 'el control no salió como se esperaba' }
 
   # 2. La app de verdad: abre, crea su ventana y sigue viva.
   $pkg = Instalar (Join-Path $raiz 'target\release\terminal-morph.exe') 'app'

@@ -1,11 +1,9 @@
 ﻿# Arma el paquete .msix de Terminal Morph para Microsoft Store.
 # Antes: npx tauri build --no-bundle
-#   -Virtualizado  sin la capacidad unvirtualizedResources (plan B si Microsoft no la aprueba)
-#   -Exe           otro ejecutable (lo usa probar.ps1 para correr las pruebas dentro del paquete)
+#   -Exe  otro ejecutable (lo usa probar.ps1 para correr las pruebas dentro del paquete)
 param(
   [string]$Exe,
-  [string]$Salida,
-  [switch]$Virtualizado
+  [string]$Salida
 )
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path $PSScriptRoot
@@ -32,7 +30,6 @@ Copy-Item $Exe (Join-Path $capa 'terminal-morph.exe')
 Copy-Item (Join-Path $PSScriptRoot 'Assets') $capa -Recurse
 
 $xml = Get-Content (Join-Path $PSScriptRoot 'AppxManifest.xml') -Raw -Encoding UTF8
-if ($Virtualizado) { $xml = [regex]::Replace($xml, '(?s)<!--directo-->.*?<!--/directo-->', '') }
 $campos = @{ name = $id.name; publisher = $id.publisher; publisherDisplayName = $id.publisherDisplayName; version = $version }
 foreach ($k in $campos.Keys) { $xml = $xml.Replace("{{$k}}", [Security.SecurityElement]::Escape($campos[$k])) }
 $manifiesto = Join-Path $capa 'AppxManifest.xml'
@@ -48,10 +45,7 @@ if ($sep) { [void]$sep.ParentNode.RemoveChild($sep); $pri.Save($cfg) }
 & "$sdk\makepri.exe" new /pr $capa /cf $cfg /mn $manifiesto /of (Join-Path $capa 'resources.pri') /o | Out-Null
 if ($LASTEXITCODE) { throw 'makepri new falló' }
 
-if (-not $Salida) {
-  $sufijo = if ($Virtualizado) { '_virtualizado' } else { '' }
-  $Salida = Join-Path $trabajo "TerminalMorph_${version}_x64$sufijo.msix"
-}
+if (-not $Salida) { $Salida = Join-Path $trabajo "TerminalMorph_${version}_x64.msix" }
 & "$sdk\makeappx.exe" pack /d $capa /p $Salida /o | Out-Host
 if ($LASTEXITCODE) { throw 'makeappx falló' }
 if ($id.name -eq 'TerminalMorph.Pruebas') {
